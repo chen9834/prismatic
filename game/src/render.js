@@ -1,404 +1,621 @@
-// render.js — everything PRISMATIC draws that is not the room itself:
-// live beams, the dashed afterglow, dial mirrors, sockets, the crystal,
-// the imprint dial, and the HUD (lock pips, objective, inventory, timer).
-//
-// The judging of this game happens on screenshots, so the renderer's job
-// is causal legibility: every frame must show what the light is doing and
-// what the locks think of it — a check mark where a socket is satisfied, a
-// flicker where a wrong colour is refused, dashed memory paths where the
-// afterglow holds part of the light.
+// render.js — PRISMATIC drawing: beams, dial mirrors, sockets, the crystal
+// dual receiver, inventory, and overlays. Flat saturated geometry on a dark
+// room so screenshots stay crisp and readable at thumbnail size.
 
-import { COL, COL_CSS, COL_NAME } from './optics.js';
-import { LAYOUT, W, drawRoom, drawPrismIcon } from './room.js';
-import { crystalTotalMask, formatTime, objectiveFor } from './game.js';
+import { COL_CSS, COL_NAME } from './optics.js';
+import { W, H, LAYOUT, drawRoom, drawPrismShape } from './room.js';
+import { crystalTotalMask } from './game.js';
 
-const MIRROR_NAMES = ['mirror A', 'mirror B', 'mirror C', 'mirror D'];
-const SOCKET_WANTS = {
-  1: [7, 0, 0],
-  2: [1, 2, 4],
-  3: [0, 0, 0],
-};
+const AFTERGLOW_CSS = '#9fd8ff'; // cool pale blue: afterglow reads as memory, live beams stay saturated
 
-function text(ctx, s, x, y, colour = '#c7d4f2', size = 13, align = 'center') {
-  ctx.fillStyle = colour;
-  ctx.font = `${size}px system-ui, sans-serif`;
-  ctx.textAlign = align;
-  ctx.fillText(s, x, y);
-}
-
-export function drawScene(ctx, state, trace, t) {
-  drawRoom(ctx, state, t);
-  drawBeams(ctx, trace);
-  if (state.afterglow) drawAfterglow(ctx, state.afterglow);
-  drawMirrors(ctx, state);
-  drawSockets(ctx, state, trace, t);
-  drawCrystal(ctx, state, trace, t);
-  drawImprintDial(ctx, state, trace, t);
-  drawHud(ctx, state);
-  if (!state.started) drawStartOverlay(ctx);
-  if (state.escaped) drawEscapeOverlay(ctx, state);
-}
-
-// Live beams: a wide soft glow under a bright core, so a beam reads at
-// thumbnail size without banding.
-function drawBeams(ctx, trace) {
-  for (const beam of trace.beams) {
-    if (beam.points.length < 2) continue;
-    const colour = COL_CSS[beam.mask] ?? '#ffffff';
-    ctx.lineJoin = 'round';
-    ctx.lineCap = 'round';
-    ctx.globalAlpha = 0.16;
-    ctx.strokeStyle = colour;
-    ctx.lineWidth = 10;
-    strokePath(ctx, beam.points);
-    ctx.globalAlpha = 0.95;
-    ctx.lineWidth = 3.2;
-    strokePath(ctx, beam.points);
-    ctx.globalAlpha = 1;
-    if (beam.hitId && beam.hitId !== 'prism') {
-      const [hx, hy] = beam.points[beam.points.length - 1];
-      ctx.fillStyle = colour;
-      ctx.beginPath(); ctx.arc(hx, hy, 4, 0, 7); ctx.fill();
-    }
+export function drawBeams(ctx, state, trace) {
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  for (const b of trace.beams) {
+    strokeBeam(ctx, b.points, COL_CSS[b.colour], 10, 0.16, null);
+    strokeBeam(ctx, b.points, COL_CSS[b.colour], 3.6, 0.95, null);
+    strokeBeam(ctx, b.points, '#ffffff', 1.1, 0.55, null);
+  }
+  if (state.afterglow) {
+    // memory path drawn OVER the live beams: wide faint dashed halo + dashed
+    // core, offset so the remembered route stays readable even at thumbnail
+    // size where a live beam runs along the same route
+    ctx.save();
+    ctx.translate(10, 12);
+    for (const b of state.afterglow.beams) strokeBeam(ctx, b.points, AFTERGLOW_CSS, 9, 0.18, [16, 10]);
+    for (const b of state.afterglow.beams) strokeBeam(ctx, b.points, AFTERGLOW_CSS, 3.6, 0.9, [16, 10]);
+    ctx.restore();
   }
 }
 
-function strokePath(ctx, points) {
+function strokeBeam(ctx, points, css, width, alpha, dash) {
+  ctx.save();
+  ctx.strokeStyle = css;
+  ctx.lineWidth = width;
+  ctx.globalAlpha = alpha;
+  if (dash) ctx.setLineDash(dash);
   ctx.beginPath();
   ctx.moveTo(points[0][0], points[0][1]);
   for (let i = 1; i < points.length; i++) ctx.lineTo(points[i][0], points[i][1]);
   ctx.stroke();
-}
-
-// The afterglow: the imprinted light path, drawn dashed and offset from
-// the live beams so memory and present light can be told apart in a still
-// frame. Drawn above the live beams so it never hides under them.
-function drawAfterglow(ctx, afterglow) {
-  ctx.save();
-  ctx.translate(10, 12);
-  ctx.setLineDash([16, 10]);
-  ctx.lineJoin = 'round';
-  ctx.lineCap = 'round';
-  for (const beam of afterglow.beams) {
-    if (beam.points.length < 2) continue;
-    const colour = COL_CSS[beam.mask] ?? '#ffffff';
-    ctx.globalAlpha = 0.25;
-    ctx.strokeStyle = colour;
-    ctx.lineWidth = 8;
-    strokePath(ctx, beam.points);
-    ctx.globalAlpha = 0.9;
-    ctx.lineWidth = 3.6;
-    strokePath(ctx, beam.points);
-  }
   ctx.restore();
-  ctx.globalAlpha = 1;
 }
 
-// Dial mirrors: a stand, a ticked dial face, the mirror bar itself and a
-// numeric angle readout — the readout is what lets a player (or a judge
-// reading a screenshot) see aiming as a precise, deliberate act.
-function drawMirrors(ctx, state) {
+export function drawMirrors(ctx, state) {
   LAYOUT.mirrorStands.forEach((s, i) => {
     const active = state.stage === 1 ? i === 0 : i > 0;
     if (!active) return;
-    const angle = state.mirrorAngles[i];
+    const ang = state.mirrorAngles[i];
     const selected = state.selected === i;
-
-    // Stand post down to the floor line.
-    ctx.strokeStyle = '#3d4f78';
-    ctx.lineWidth = 4;
-    ctx.beginPath();
-    ctx.moveTo(s.x, s.y + 14);
-    ctx.lineTo(s.x, 586);
-    ctx.stroke();
-
-    // Dial face with degree ticks. Radius 24 keeps stands B and C (52px
-    // apart) from overlapping each other's faces.
-    ctx.fillStyle = '#16203c';
-    ctx.beginPath(); ctx.arc(s.x, s.y, 24, 0, 7); ctx.fill();
-    ctx.strokeStyle = selected ? '#ffd65a' : '#54709f';
+    const hover = state.hover && state.hover.kind === 'mirror' && state.hover.index === i;
+    // dial ring with degree ticks (compact: stands B and C sit close together)
+    ctx.strokeStyle = selected ? '#ffd60a' : hover ? '#7fa0d8' : '#41557e';
     ctx.lineWidth = selected ? 3 : 2;
-    ctx.beginPath(); ctx.arc(s.x, s.y, 24, 0, 7); ctx.stroke();
-    ctx.strokeStyle = '#8fa3c8';
-    ctx.lineWidth = 1;
-    for (let d = 0; d < 180; d += 15) {
-      const a = d * Math.PI / 180;
+    ctx.beginPath(); ctx.arc(s.x, s.y, 27, 0, 7); ctx.stroke();
+    ctx.strokeStyle = 'rgba(160,190,255,0.55)';
+    ctx.lineWidth = 1.5;
+    for (let dgr = 0; dgr < 360; dgr += 15) {
+      const a = dgr * Math.PI / 180;
+      const r1 = dgr % 45 === 0 ? 20 : 23;
       ctx.beginPath();
-      ctx.moveTo(s.x + Math.cos(a) * 19, s.y + Math.sin(a) * 19);
-      ctx.lineTo(s.x + Math.cos(a) * 23, s.y + Math.sin(a) * 23);
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.moveTo(s.x - Math.cos(a) * 19, s.y - Math.sin(a) * 19);
-      ctx.lineTo(s.x - Math.cos(a) * 23, s.y - Math.sin(a) * 23);
+      ctx.moveTo(s.x + Math.cos(a) * r1, s.y + Math.sin(a) * r1);
+      ctx.lineTo(s.x + Math.cos(a) * 27, s.y + Math.sin(a) * 27);
       ctx.stroke();
     }
-
-    // The mirror bar.
-    const a = angle * Math.PI / 180;
-    const hx = Math.cos(a) * s.half, hy = Math.sin(a) * s.half;
-    ctx.strokeStyle = '#dfe9ff';
-    ctx.lineWidth = 5;
-    ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.moveTo(s.x - hx, s.y - hy);
-    ctx.lineTo(s.x + hx, s.y + hy);
-    ctx.stroke();
-    ctx.fillStyle = '#c9a24d';
-    ctx.beginPath(); ctx.arc(s.x, s.y, 4, 0, 7); ctx.fill();
-
-    if (i === 1) {
-      // B's readout sits below-left of its dial, in the clear band between
-      // the incoming red beam and the green fan: below the dial is C's
-      // face, and level with it the red beam crosses the text.
-      text(ctx, `${angle.toFixed(1)}°`, s.x - 36, s.y + 24, selected ? '#ffd65a' : '#9fb4dd', 12, 'right');
-    } else {
-      text(ctx, `${angle.toFixed(1)}°`, s.x, s.y + 42, selected ? '#ffd65a' : '#9fb4dd', 12);
+    // stand
+    ctx.fillStyle = '#2a3854';
+    ctx.beginPath(); ctx.arc(s.x, s.y, 10, 0, 7); ctx.fill();
+    // mirror bar
+    const t = ang * Math.PI / 180;
+    const ux = Math.cos(t) * s.half, uy = Math.sin(t) * s.half;
+    ctx.strokeStyle = '#dfeaff';
+    ctx.lineWidth = 7;
+    ctx.beginPath(); ctx.moveTo(s.x - ux, s.y - uy); ctx.lineTo(s.x + ux, s.y + uy); ctx.stroke();
+    ctx.strokeStyle = '#8fb8ff';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath(); ctx.moveTo(s.x - ux, s.y - uy); ctx.lineTo(s.x + ux, s.y + uy); ctx.stroke();
+    ctx.fillStyle = '#c9a86a';
+    ctx.beginPath(); ctx.arc(s.x, s.y, 4.5, 0, 7); ctx.fill();
+    // label + angle readout (B's label goes above so the close B/C dials stay readable)
+    ctx.fillStyle = '#cfe0ff';
+    ctx.font = '700 13px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(`mirror ${'ABCD'[i]}`, s.x, i === 1 ? s.y - 40 : s.y + 52);
+    if (selected || hover) {
+      ctx.fillStyle = '#ffd60a';
+      ctx.font = '700 14px system-ui, sans-serif';
+      ctx.fillText(`${ang.toFixed(1)}°`, s.x + 44, s.y - 30);
     }
-    const labelY = i === 2 ? s.y + 60 : s.y - 36;
-    text(ctx, MIRROR_NAMES[i], s.x, labelY, '#8fa3c8', 12);
   });
 }
 
-function drawSockets(ctx, state, trace, t) {
-  const wants = SOCKET_WANTS[state.stage] ?? [0, 0, 0];
+function beamProximity(trace, colour, tx, ty) {
+  let best = 1e9;
+  for (const b of trace.beams) {
+    if (b.colour !== colour) continue;
+    for (let i = 0; i + 1 < b.points.length; i++) {
+      const [ax, ay] = b.points[i], [bx, by] = b.points[i + 1];
+      const ex = bx - ax, ey = by - ay;
+      const L2 = ex * ex + ey * ey || 1;
+      let u = ((tx - ax) * ex + (ty - ay) * ey) / L2;
+      u = Math.max(0, Math.min(1, u));
+      best = Math.min(best, Math.hypot(tx - (ax + u * ex), ty - (ay + u * ey)));
+    }
+  }
+  return best;
+}
+
+export function drawSockets(ctx, state, trace) {
+  const wants = state.stage === 1 ? [7, 0, 0] : state.stage === 2 ? [1, 2, 4] : [1, 2, 4];
   LAYOUT.sockets.forEach((s, i) => {
     const want = wants[i];
-    const got = trace.receivers[s.id] ?? 0;
-
-    if (state.stage >= 3) {
-      // Sealed once the crystal wakes: a dark disc with a cross-bar, so a
-      // screenshot never suggests the sockets still matter.
-      ctx.fillStyle = '#141a2c';
-      ctx.beginPath(); ctx.arc(s.x, s.y, s.r, 0, 7); ctx.fill();
-      ctx.strokeStyle = '#3d4f78';
-      ctx.lineWidth = 2;
-      ctx.beginPath(); ctx.arc(s.x, s.y, s.r, 0, 7); ctx.stroke();
-      ctx.beginPath();
-      ctx.moveTo(s.x - s.r + 6, s.y);
-      ctx.lineTo(s.x + s.r - 6, s.y);
-      ctx.stroke();
-      text(ctx, 'sealed', s.x, s.y + s.r + 16, '#5f719c', 11);
-      return;
+    const got = trace.hits[s.id] || 0;
+    const active = state.stage === 1 ? i === 0 : state.stage === 2;
+    // Stage 3: sockets are sealed (lock 2 done). Draw them dark with no
+    // wanted-colour pip or colour label so a beam crossing a socket disc
+    // never reads as a live target the game ignores.
+    const sealed = state.stage >= 3;
+    const lit = active && got === want;
+    const wrong = active && got !== 0 && got !== want;
+    // proximity hint: rim breathes when the wanted colour passes close
+    if (active && !lit) {
+      const d = beamProximity(trace, want === 7 ? 7 : want, s.x, s.y);
+      if (d < 60) {
+        ctx.strokeStyle = COL_CSS[want];
+        ctx.globalAlpha = 0.25 + 0.2 * Math.sin(state.now / 160);
+        ctx.lineWidth = 3;
+        ctx.beginPath(); ctx.arc(s.x, s.y, s.r + 7, 0, 7); ctx.stroke();
+        ctx.globalAlpha = 1;
+      }
     }
-
-    const satisfied = want !== 0 && got === want;
-    const wrong = got !== 0 && got !== want;
-
-    // Breathing halo when a beam ends near the socket but misses it: the
-    // game telling the player "warmer" without words.
-    if (!satisfied && nearMiss(trace, s)) {
-      const pulse = 0.18 + 0.14 * Math.sin(t / 180);
-      ctx.fillStyle = `rgba(255,214,90,${pulse})`;
-      ctx.beginPath(); ctx.arc(s.x, s.y, s.r + 12, 0, 7); ctx.fill();
-    }
-
-    ctx.fillStyle = got !== 0 ? COL_CSS[got] : '#141a2c';
-    ctx.globalAlpha = wrong ? 0.55 + 0.35 * Math.sin(t / 55) : 1;
+    ctx.fillStyle = sealed ? '#10182b' : '#1a2742';
     ctx.beginPath(); ctx.arc(s.x, s.y, s.r, 0, 7); ctx.fill();
-    ctx.globalAlpha = 1;
-    ctx.strokeStyle = COL_CSS[want] ?? '#54709f';
-    ctx.lineWidth = 3;
+    ctx.strokeStyle = lit ? COL_CSS[want] : wrong ? '#ff5544' : sealed ? '#2a3854' : '#41557e';
+    ctx.lineWidth = 4;
     ctx.beginPath(); ctx.arc(s.x, s.y, s.r, 0, 7); ctx.stroke();
-
-    if (satisfied) {
-      ctx.strokeStyle = '#0c1226';
-      ctx.lineWidth = 4;
+    if (sealed) {
+      // sealed cap: a dim cross-bar so the disc reads as closed, not a target
+      ctx.strokeStyle = '#3a4a6e'; ctx.lineWidth = 3;
       ctx.beginPath();
-      ctx.moveTo(s.x - 11, s.y + 1);
-      ctx.lineTo(s.x - 3, s.y + 10);
-      ctx.lineTo(s.x + 12, s.y - 9);
-      ctx.stroke();
-    } else if (wrong) {
-      ctx.strokeStyle = '#0c1226';
-      ctx.lineWidth = 4;
-      ctx.beginPath();
-      ctx.moveTo(s.x - 8, s.y - 8); ctx.lineTo(s.x + 8, s.y + 8);
-      ctx.moveTo(s.x + 8, s.y - 8); ctx.lineTo(s.x - 8, s.y + 8);
+      ctx.moveTo(s.x - s.r + 8, s.y); ctx.lineTo(s.x + s.r - 8, s.y);
       ctx.stroke();
     }
-    const wantName = state.stage === 1 ? 'white socket' : `${COL_NAME[want]} socket`;
-    text(ctx, wantName, s.x, s.y + s.r + 16, satisfied ? '#7dff9a' : '#8fa3c8', 12);
+    if (got && !sealed) {
+      ctx.fillStyle = COL_CSS[got];
+      ctx.globalAlpha = wrong ? 0.45 + 0.3 * Math.sin(state.now / 70) : 0.9;
+      ctx.beginPath(); ctx.arc(s.x, s.y, s.r - 8, 0, 7); ctx.fill();
+      ctx.globalAlpha = 1;
+    }
+    // wanted-colour pip (live targets only)
+    if (!sealed) {
+      ctx.fillStyle = COL_CSS[want];
+      ctx.beginPath(); ctx.arc(s.x, s.y - s.r - 12, 5, 0, 7); ctx.fill();
+    }
+    ctx.fillStyle = sealed ? '#7d8fb3' : '#cfe0ff';
+    ctx.font = '600 11px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(sealed ? 'sealed' : state.stage === 1 && i === 0 ? 'white socket' : state.stage === 1 ? 'socket' : `${COL_NAME[want]} socket`, s.x, s.y + s.r + 16);
+    if (lit) {
+      ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(s.x - 8, s.y); ctx.lineTo(s.x - 2, s.y + 7); ctx.lineTo(s.x + 9, s.y - 7);
+      ctx.stroke();
+    }
   });
 }
 
-// Is any beam's end close to this socket without landing on it?
-function nearMiss(trace, s) {
-  for (const beam of trace.beams) {
-    if (beam.hitId === s.id) return false;
-    const [ex, ey] = beam.points[beam.points.length - 1];
-    const d = Math.hypot(ex - s.x, ey - s.y);
-    if (d > s.r && d < 120) return true;
-  }
-  return false;
-}
-
-function drawCrystal(ctx, state, trace, t) {
+export function drawCrystal(ctx, state, trace) {
   const c = LAYOUT.crystal;
-  const total = state.stage >= 3 ? crystalTotalMask(state, trace) : 0;
-  const colour = total !== 0 ? COL_CSS[total] : '#54709f';
-
-  if (total !== 0) {
-    const grad = ctx.createRadialGradient(c.x, c.y, 4, c.x, c.y, 74);
-    grad.addColorStop(0, colour + 'cc');
-    grad.addColorStop(1, colour + '00');
-    ctx.fillStyle = grad;
-    ctx.beginPath(); ctx.arc(c.x, c.y, 74, 0, 7); ctx.fill();
+  const total = crystalTotalMask(state, trace);
+  const bits = (total & 1 ? 1 : 0) + (total & 2 ? 1 : 0) + (total & 4 ? 1 : 0);
+  if (state.stage >= 3) {
+    // radial gradient glow: fades to transparent so the disc edge never reads
+    // as a flat gray blob and the canvas-edge clip stays invisible
+    const R = c.r + 30 + bits * 8;
+    const g = ctx.createRadialGradient(c.x, c.y, c.r * 0.4, c.x, c.y, R);
+    g.addColorStop(0, `rgba(255,243,207,${0.10 + bits * 0.07})`);
+    g.addColorStop(1, 'rgba(255,243,207,0)');
+    ctx.fillStyle = g;
+    ctx.beginPath(); ctx.arc(c.x, c.y, R, 0, 7); ctx.fill();
   }
-
-  // Hexagonal crystal.
+  ctx.save();
+  ctx.translate(c.x, c.y);
+  ctx.fillStyle = total ? COL_CSS[total] : '#22345c';
+  ctx.globalAlpha = state.stage >= 3 ? 0.92 : 0.5;
+  ctx.strokeStyle = '#cfe0ff'; ctx.lineWidth = 2.5;
   ctx.beginPath();
   for (let i = 0; i < 6; i++) {
-    const a = Math.PI / 6 + i * Math.PI / 3;
-    const px = c.x + Math.cos(a) * c.r, py = c.y + Math.sin(a) * c.r;
+    const a = i * Math.PI / 3 - Math.PI / 2;
+    const px = Math.cos(a) * c.r, py = Math.sin(a) * c.r;
     if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
   }
-  ctx.closePath();
-  ctx.fillStyle = total !== 0 ? colour : '#1a2440';
-  ctx.fill();
-  ctx.strokeStyle = total !== 0 ? '#ffffff' : '#54709f';
-  ctx.lineWidth = 2;
-  ctx.stroke();
-
-  text(ctx, 'crystal', c.x, c.y + c.r + 18, '#8fa3c8', 12);
+  ctx.closePath(); ctx.fill(); ctx.stroke();
+  ctx.globalAlpha = 1;
+  ctx.strokeStyle = 'rgba(255,255,255,0.65)'; ctx.lineWidth = 1.5;
+  ctx.beginPath(); ctx.moveTo(0, -c.r); ctx.lineTo(0, c.r); ctx.stroke();
+  ctx.restore();
+  ctx.fillStyle = '#cfe0ff';
+  ctx.font = '700 12px system-ui, sans-serif';
+  ctx.textAlign = 'right';
+  ctx.fillText('crystal', c.x - c.r - 10, c.y + 4);
+  ctx.textAlign = 'center';
   if (state.stage >= 3) {
-    text(ctx, COL_NAME[total], c.x, c.y + c.r + 34, total !== 0 ? colour : '#5f719c', 12);
+    ctx.font = '600 12px system-ui, sans-serif';
+    ctx.fillStyle = total === 7 ? '#fff3cf' : '#8fa3c8';
+    ctx.fillText(total ? COL_NAME[total] : 'dark', c.x, c.y + c.r + 18);
+    // holding pips (v2): R/G/B dots under the crystal — pale ring = colour
+    // held by remembered (afterglow) light, solid = live light on it now.
+    // Reads as three colour dots even at thumbnail size.
+    const held = state.afterglow ? state.afterglow.mask : 0;
+    const liveNow = trace.hits.crystal || 0;
+    const pipCols = [1, 2, 4];
+    pipCols.forEach((bit, i) => {
+      const px = c.x - 26 + i * 26, py = c.y + c.r + 28;
+      if (held & bit) {
+        ctx.strokeStyle = AFTERGLOW_CSS; ctx.lineWidth = 3;
+        ctx.beginPath(); ctx.arc(px, py, 8, 0, 7); ctx.stroke();
+        ctx.fillStyle = COL_CSS[bit]; ctx.globalAlpha = 0.45;
+        ctx.beginPath(); ctx.arc(px, py, 5, 0, 7); ctx.fill();
+        ctx.globalAlpha = 1;
+      } else if (liveNow & bit) {
+        ctx.fillStyle = COL_CSS[bit];
+        ctx.beginPath(); ctx.arc(px, py, 7, 0, 7); ctx.fill();
+      } else {
+        ctx.strokeStyle = '#41557e'; ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.arc(px, py, 7, 0, 7); ctx.stroke();
+      }
+    });
+    if (held) {
+      ctx.fillStyle = AFTERGLOW_CSS;
+      ctx.font = '700 12px system-ui, sans-serif';
+      ctx.textAlign = 'right';
+      ctx.fillText(`holding: ${COL_NAME[held]}`, c.x - c.r - 10, c.y + 22);
+      ctx.textAlign = 'center';
+    }
   }
 }
 
-function drawImprintDial(ctx, state, trace, t) {
+export function drawImprintDial(ctx, state, trace) {
+  if (state.stage < 3) return;
   const d = LAYOUT.imprintDial;
-  const live = trace.receivers.crystal ?? 0;
-  // Ready means imprinting now would store something new: live light is
-  // touching the crystal, it is not already complete with the afterglow,
-  // and it carries a colour the afterglow does not already hold.
-  const total = crystalTotalMask(state, trace);
-  const addsColour = !state.afterglow || (live & ~state.afterglow.mask) !== 0;
-  const ready = state.stage >= 3 && state.hasLens && live !== 0
-    && total !== COL.WHITE && addsColour && !state.escaped;
-
-  if (ready) {
-    const pulse = 0.25 + 0.18 * Math.sin(t / 200);
-    ctx.fillStyle = `rgba(255,214,90,${pulse})`;
-    ctx.beginPath(); ctx.arc(d.x, d.y, d.r + 12, 0, 7); ctx.fill();
-  }
-  ctx.fillStyle = '#3d2c08';
-  ctx.beginPath(); ctx.arc(d.x, d.y, d.r, 0, 7); ctx.fill();
-  ctx.strokeStyle = '#c9a24d';
-  ctx.lineWidth = 3;
+  const live = trace.hits.crystal || 0;
+  const ready = state.hasLens && live !== 0 && !state.afterglow;
+  ctx.fillStyle = '#241a10';
+  ctx.beginPath(); ctx.arc(d.x, d.y, d.r + 10, 0, 7); ctx.fill();
+  ctx.strokeStyle = ready ? '#ffd60a' : '#6a5232';
+  ctx.lineWidth = ready ? 3.5 : 2.5;
   ctx.beginPath(); ctx.arc(d.x, d.y, d.r, 0, 7); ctx.stroke();
-  ctx.strokeStyle = '#e8cf8a';
-  ctx.lineWidth = 1;
+  ctx.strokeStyle = '#c9a86a'; ctx.lineWidth = 2;
   for (let i = 0; i < 12; i++) {
     const a = i * Math.PI / 6;
     ctx.beginPath();
-    ctx.moveTo(d.x + Math.cos(a) * (d.r - 7), d.y + Math.sin(a) * (d.r - 7));
-    ctx.lineTo(d.x + Math.cos(a) * (d.r - 2), d.y + Math.sin(a) * (d.r - 2));
+    ctx.moveTo(d.x + Math.cos(a) * (d.r - 8), d.y + Math.sin(a) * (d.r - 8));
+    ctx.lineTo(d.x + Math.cos(a) * d.r, d.y + Math.sin(a) * d.r);
     ctx.stroke();
   }
-  // Needle points at the colour the crystal currently holds.
-  const needleA = -Math.PI / 2 + (live / 7) * Math.PI * 1.5;
-  ctx.strokeStyle = '#ffd65a';
-  ctx.lineWidth = 3;
-  ctx.beginPath();
-  ctx.moveTo(d.x, d.y);
-  ctx.lineTo(d.x + Math.cos(needleA) * (d.r - 10), d.y + Math.sin(needleA) * (d.r - 10));
-  ctx.stroke();
-  ctx.fillStyle = '#c9a24d';
-  ctx.beginPath(); ctx.arc(d.x, d.y, 4, 0, 7); ctx.fill();
-
-  text(ctx, 'imprint dial', d.x, d.y + d.r + 16, '#c9a24d', 12);
-  if (ready) text(ctx, 'turn it (I)', d.x, d.y - d.r - 10, '#ffd65a', 13);
+  ctx.fillStyle = state.afterglow ? AFTERGLOW_CSS : '#c9a86a';
+  ctx.beginPath(); ctx.arc(d.x, d.y, 9, 0, 7); ctx.fill();
+  ctx.fillStyle = '#cfe0ff';
+  ctx.font = '700 12px system-ui, sans-serif';
+  ctx.textAlign = 'right';
+  ctx.fillText('imprint dial', d.x - d.r - 14, d.y - 2);
+  ctx.fillStyle = AFTERGLOW_CSS;
+  ctx.font = '600 11px system-ui, sans-serif';
+  ctx.fillText('remembered light', d.x - d.r - 14, d.y + 14);
+  ctx.textAlign = 'center';
+  if (ready) {
+    ctx.fillStyle = '#ffd60a';
+    ctx.font = '700 13px system-ui, sans-serif';
+    ctx.fillText('turn it (I)', d.x, d.y - d.r - 14);
+  }
+  if (state.afterglow) {
+    ctx.strokeStyle = '#ff8877'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(d.x, d.y + 52, 13, 0, 7); ctx.stroke();
+    ctx.fillStyle = '#ff8877';
+    ctx.font = '700 11px system-ui, sans-serif';
+    ctx.fillText('clear', d.x, d.y + 84);
+  }
 }
 
-// ---------- HUD ----------
+export function drawPrism(ctx, state) {
+  if (state.prismPlaced) {
+    if (state.selected === 'prism') {
+      ctx.strokeStyle = '#ffd60a'; ctx.lineWidth = 2.5;
+      ctx.beginPath(); ctx.arc(LAYOUT.prismRail.x, state.prismY, 30, 0, 7); ctx.stroke();
+    }
+    drawPrismShape(ctx, LAYOUT.prismRail.x, state.prismY, LAYOUT.prismRail.r, state.now);
+    ctx.fillStyle = '#cfe0ff';
+    ctx.font = '700 12px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('prism', LAYOUT.prismRail.x, state.prismY + 42);
+  }
+}
 
-function drawHud(ctx, state) {
-  // Top bar: title, lock pips, objective, timer.
-  ctx.fillStyle = '#0c1226';
-  ctx.fillRect(0, 0, W, 84);
-  text(ctx, 'PRISMATIC', 24, 36, '#fff3cf', 24, 'left');
-  text(ctx, 'a light-optics escape room', 24, 58, '#8fa3c8', 12, 'left');
-
-  for (let i = 1; i <= 3; i++) {
-    const x = 560 + (i - 1) * 44, y = 32;
-    const done = state.escaped || state.stage > i;
-    const current = !state.escaped && state.stage === i;
-    ctx.fillStyle = done ? '#3fe06a' : current ? '#ffd60a' : '#2c3d66';
+export function drawHUD(ctx, state) {
+  ctx.fillStyle = 'rgba(10,15,24,0.88)';
+  ctx.fillRect(0, 0, W, 64);
+  ctx.fillStyle = '#fff3cf';
+  ctx.font = '800 26px system-ui, sans-serif';
+  ctx.textAlign = 'left';
+  ctx.fillText('PRISMATIC', 28, 40);
+  ctx.fillStyle = '#8fa3c8';
+  ctx.font = '600 13px system-ui, sans-serif';
+  ctx.fillText('a light-optics escape room', 208, 40);
+  // lock pips
+  for (let i = 0; i < 3; i++) {
+    const x = 560 + i * 44, y = 32;
+    const done = state.stage > i + 1 || state.escaped;
+    const cur = state.stage === i + 1 && !state.escaped;
+    ctx.fillStyle = done ? '#3fe06a' : cur ? '#ffd60a' : '#2a3854';
     ctx.beginPath(); ctx.arc(x, y, 12, 0, 7); ctx.fill();
-    text(ctx, String(i), x, y + 4, '#0c1226', 12);
-    text(ctx, `lock ${i}`, x, y + 28, done ? '#7dff9a' : '#8fa3c8', 11);
+    ctx.fillStyle = '#0a0f18';
+    ctx.font = '800 13px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(String(i + 1), x, y + 5);
   }
-  text(ctx, objectiveFor(state), W / 2, 74, '#c7d4f2', 14);
-
-  const elapsed = state.started ? state.now - state.startAt : 0;
-  text(ctx, formatTime(elapsed), W - 24, 36, '#fff3cf', 22, 'right');
-  if (state.imprints > 0) {
-    text(ctx, `imprints: ${state.imprints}`, W - 24, 58, '#8fa3c8', 12, 'right');
+  const secs = Math.max(0, Math.floor(((state.escaped ? state.escapeAt : state.now) - state.startAt) / 1000));
+  ctx.fillStyle = '#cfe0ff';
+  ctx.font = '700 17px system-ui, sans-serif';
+  ctx.textAlign = 'right';
+  ctx.fillText(`${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}`, W - 28, 40);
+  // objective
+  ctx.textAlign = 'left';
+  ctx.font = '600 14px system-ui, sans-serif';
+  ctx.fillStyle = '#ffd60a';
+  const obj = state.escaped ? 'Escaped.' :
+    state.stage === 1 ? 'Lock 1 — bend white light into the top socket' :
+    state.stage === 2 ? 'Lock 2 — split the beam: red, green, blue to their sockets' :
+    state.afterglow ? 'Lock 3 — afterglow holds part of the light: route the missing colour' :
+    'Lock 3 — make the crystal white: imprint a path, then add the missing colour';
+  ctx.fillText(obj, 28, 58);
+  // message
+  if (state.now < state.messageUntil) {
+    ctx.fillStyle = 'rgba(10,15,24,0.82)';
+    ctx.fillRect(260, H - 118, 720, 34);
+    ctx.fillStyle = '#eaf2ff';
+    ctx.font = '600 15px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(state.message, W / 2, H - 96);
   }
-
-  // Bottom bar: inventory on the left, the message line in the middle.
-  ctx.fillStyle = '#0c1226';
-  ctx.fillRect(0, 632, W, 88);
   drawInventory(ctx, state);
-  text(ctx, state.message, W / 2 + 90, 668, '#e8eefc', 16);
-  text(ctx, 'drag mirrors · Tab/1-4 select · arrows aim · I imprint · H hint · R reset',
-    W / 2 + 90, 694, '#5f719c', 12);
 }
 
 function drawInventory(ctx, state) {
-  const slots = [
-    { label: 'prism', held: state.hasPrism },
-    { label: 'imprint lens', held: state.hasLens },
+  const y = H - 62;
+  ctx.fillStyle = 'rgba(10,15,24,0.88)';
+  ctx.fillRect(0, y - 6, W, 68);
+  ctx.fillStyle = '#8fa3c8';
+  ctx.font = '700 12px system-ui, sans-serif';
+  ctx.textAlign = 'left';
+  ctx.fillText('INVENTORY', 28, y + 18);
+  // prism slot
+  slot(ctx, 130, y + 8, state.hasPrism, state.prismHeld);
+  if (state.hasPrism) {
+    // icon stays visible once acquired; dimmed while deployed on the rail so
+    // the inventory still evidences "prism obtained from the drawer"
+    ctx.save();
+    ctx.globalAlpha = state.prismPlaced ? 0.6 : 1;
+    drawPrismShape(ctx, 151, y + 28, 13, state.now);
+    ctx.restore();
+  }
+  ctx.fillStyle = '#cfe0ff'; ctx.font = '600 11px system-ui, sans-serif'; ctx.textAlign = 'center';
+  ctx.fillText('prism', 151, y + 56);
+  // lens slot
+  slot(ctx, 196, y + 8, state.hasLens, false);
+  if (state.hasLens) {
+    ctx.strokeStyle = '#ffd60a'; ctx.lineWidth = 2.5;
+    ctx.beginPath(); ctx.arc(217, y + 28, 11, 0, 7); ctx.stroke();
+    ctx.fillStyle = 'rgba(255,214,10,0.35)';
+    ctx.beginPath(); ctx.arc(217, y + 28, 11, 0, 7); ctx.fill();
+  }
+  ctx.fillStyle = '#cfe0ff';
+  ctx.fillText('imprint lens', 217, y + 56);
+  // buttons
+  button(ctx, W - 330, y + 8, 96, 34, 'Hint (H)');
+  button(ctx, W - 222, y + 8, 96, 34, 'Reset (R)');
+  button(ctx, W - 114, y + 8, 86, 34, 'Restart');
+  if (state.stage >= 3) {
+    ctx.fillStyle = state.afterglow ? AFTERGLOW_CSS : '#8fa3c8';
+    ctx.font = '600 12px system-ui, sans-serif';
+    ctx.textAlign = 'left';
+    ctx.fillText(state.afterglow ? `afterglow: ${COL_NAME[state.afterglow.mask]} (imprints ${state.imprints})` : 'afterglow: none', 290, y + 30);
+  }
+}
+
+function slot(ctx, x, y, filled, held) {
+  ctx.strokeStyle = held ? '#ffd60a' : filled ? '#7fa0d8' : '#2a3854';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(x, y, 42, 42);
+}
+
+function button(ctx, x, y, w, h, label) {
+  ctx.fillStyle = '#1c2a47';
+  ctx.fillRect(x, y, w, h);
+  ctx.strokeStyle = '#41557e'; ctx.lineWidth = 2;
+  ctx.strokeRect(x, y, w, h);
+  ctx.fillStyle = '#eaf2ff';
+  ctx.font = '700 13px system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText(label, x + w / 2, y + h / 2 + 5);
+}
+
+export function drawIntro(ctx, state) {
+  state.introShown = true;
+  ctx.fillStyle = 'rgba(6,9,16,0.72)';
+  ctx.fillRect(0, 0, W, H);
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#fff3cf';
+  ctx.font = '800 58px system-ui, sans-serif';
+  ctx.fillText('PRISMATIC', W / 2, 150);
+  ctx.fillStyle = '#cfe0ff';
+  ctx.font = '600 18px system-ui, sans-serif';
+  ctx.fillText('Bend light. Split it. Teach the crystal to remember it.', W / 2, 184);
+  // --- 3-step visual how-to: big icons, few words, readable at 256px ---
+  const cards = [
+    { n: '1', word: 'BEND', sub: 'drag mirrors' },
+    { n: '2', word: 'SPLIT', sub: 'prism: R · G · B' },
+    { n: '3', word: 'REMEMBER', sub: 'imprint + add blue' },
   ];
-  slots.forEach((slot, i) => {
-    const x = 24 + i * 92, y = 644;
-    ctx.strokeStyle = slot.held ? '#c9a24d' : '#2c3d66';
-    ctx.lineWidth = 2;
-    ctx.strokeRect(x, y, 80, 44);
-    if (slot.held && i === 0) {
-      // Deployed on the rail the prism stays visible in its slot, dimmed:
-      // the inventory always shows what the player has earned.
-      drawPrismIcon(ctx, x + 40, y + 22, 13, state.prismPlaced ? 0.6 : 1);
-    }
-    if (slot.held && i === 1) {
-      ctx.strokeStyle = '#ffe9a8';
-      ctx.lineWidth = 3;
-      ctx.beginPath(); ctx.arc(x + 40, y + 22, 11, 0, 7); ctx.stroke();
-      ctx.fillStyle = 'rgba(255,233,168,0.35)';
-      ctx.beginPath(); ctx.arc(x + 40, y + 22, 8, 0, 7); ctx.fill();
-    }
-    text(ctx, slot.label, x + 40, y + 60, slot.held ? '#c9a24d' : '#5f719c', 11);
+  const cw = 300, ch = 196, gap = 28, x0 = W / 2 - (cw * 3 + gap * 2) / 2, y0 = 214;
+  cards.forEach((card, i) => {
+    const x = x0 + i * (cw + gap);
+    ctx.fillStyle = 'rgba(16,24,42,0.94)';
+    ctx.fillRect(x, y0, cw, ch);
+    ctx.strokeStyle = '#41557e'; ctx.lineWidth = 3;
+    ctx.strokeRect(x, y0, cw, ch);
+    // step number disc
+    ctx.fillStyle = '#ffd60a';
+    ctx.beginPath(); ctx.arc(x + 34, y0 + 34, 20, 0, 7); ctx.fill();
+    ctx.fillStyle = '#0a0f18';
+    ctx.font = '800 24px system-ui, sans-serif';
+    ctx.fillText(card.n, x + 34, y0 + 43);
+    drawTutorialIcon(ctx, i, x + cw / 2, y0 + 86);
+    ctx.fillStyle = '#fff3cf';
+    ctx.font = '800 30px system-ui, sans-serif';
+    ctx.fillText(card.word, x + cw / 2, y0 + 160);
+    ctx.fillStyle = '#a9bde0';
+    ctx.font = '600 17px system-ui, sans-serif';
+    ctx.fillText(card.sub, x + cw / 2, y0 + 184);
   });
-  text(ctx, 'inventory', 24, 640, '#8fa3c8', 11, 'left');
+  ctx.fillStyle = '#1c2a47';
+  ctx.fillRect(W / 2 - 110, 440, 220, 54);
+  ctx.strokeStyle = '#ffd60a'; ctx.lineWidth = 2.5;
+  ctx.strokeRect(W / 2 - 110, 440, 220, 54);
+  ctx.fillStyle = '#ffd60a';
+  ctx.font = '800 22px system-ui, sans-serif';
+  ctx.fillText('ENTER THE ROOM', W / 2, 475);
+  ctx.fillStyle = '#8fa3c8';
+  ctx.font = '600 14px system-ui, sans-serif';
+  ctx.fillText('Mouse drags · arrows fine-tune · I imprints · H hint', W / 2, 528);
 }
 
-function drawStartOverlay(ctx) {
-  ctx.fillStyle = 'rgba(6,9,20,0.78)';
-  ctx.fillRect(0, 0, W, 720);
-  text(ctx, 'PRISMATIC', W / 2, 250, '#fff3cf', 54);
-  text(ctx, 'One dark room. One brass lamp. Three locks of light.', W / 2, 292, '#c7d4f2', 17);
-  text(ctx, 'Rotate the dial mirrors, split white light with the prism,', W / 2, 330, '#8fa3c8', 15);
-  text(ctx, 'and teach the crystal to remember.', W / 2, 354, '#8fa3c8', 15);
-  ctx.strokeStyle = '#c9a24d';
-  ctx.lineWidth = 2;
-  ctx.strokeRect(W / 2 - 150, 390, 300, 48);
-  text(ctx, 'Click or press Enter to start', W / 2, 420, '#ffd65a', 17);
+// Big, bold step icons for the tutorial cards (drawn geometry, no assets).
+function drawTutorialIcon(ctx, step, cx, cy) {
+  ctx.save();
+  ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  if (step === 0) {
+    // BEND: white beam hits a mirror bar and turns upward into a socket
+    ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 7;
+    ctx.beginPath(); ctx.moveTo(cx - 96, cy + 26); ctx.lineTo(cx - 8, cy + 26); ctx.stroke();
+    ctx.strokeStyle = '#dfeaff'; ctx.lineWidth = 10;
+    ctx.beginPath(); ctx.moveTo(cx - 26, cy + 44); ctx.lineTo(cx + 12, cy + 6); ctx.stroke();
+    ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 7;
+    ctx.beginPath(); ctx.moveTo(cx - 2, cy + 18); ctx.lineTo(cx + 34, cy - 30); ctx.stroke();
+    ctx.strokeStyle = '#ffd60a'; ctx.lineWidth = 5;
+    ctx.beginPath(); ctx.arc(cx + 52, cy - 44, 17, 0, 7); ctx.stroke();
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath(); ctx.arc(cx + 52, cy - 44, 9, 0, 7); ctx.fill();
+  } else if (step === 1) {
+    // SPLIT: white beam into a prism, red/green/blue fan out
+    ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 7;
+    ctx.beginPath(); ctx.moveTo(cx - 100, cy); ctx.lineTo(cx - 30, cy); ctx.stroke();
+    ctx.fillStyle = 'rgba(190,220,255,0.30)';
+    ctx.strokeStyle = '#bfe0ff'; ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - 38); ctx.lineTo(cx + 34, cy + 30); ctx.lineTo(cx - 34, cy + 30);
+    ctx.closePath(); ctx.fill(); ctx.stroke();
+    const fan = [['#ff4438', -34], ['#3fe06a', 0], ['#3f8cff', 34]];
+    for (const [c, dy] of fan) {
+      ctx.strokeStyle = c; ctx.lineWidth = 7;
+      ctx.beginPath(); ctx.moveTo(cx + 16, cy + 4); ctx.lineTo(cx + 98, cy + dy); ctx.stroke();
+    }
+  } else {
+    // REMEMBER: dashed remembered beams + solid live blue merge white at crystal
+    ctx.strokeStyle = AFTERGLOW_CSS; ctx.lineWidth = 6; ctx.setLineDash([13, 9]);
+    ctx.beginPath(); ctx.moveTo(cx - 100, cy - 26); ctx.lineTo(cx + 38, cy - 4); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(cx - 100, cy + 30); ctx.lineTo(cx + 38, cy + 8); ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.strokeStyle = '#3f8cff'; ctx.lineWidth = 7;
+    ctx.beginPath(); ctx.moveTo(cx - 100, cy + 2); ctx.lineTo(cx + 40, cy + 2); ctx.stroke();
+    ctx.fillStyle = '#ffffff';
+    ctx.strokeStyle = '#fff3cf'; ctx.lineWidth = 4;
+    ctx.beginPath();
+    for (let i = 0; i < 6; i++) {
+      const a = i * Math.PI / 3 - Math.PI / 2;
+      const px = cx + 66 + Math.cos(a) * 27, py = cy + Math.sin(a) * 27;
+      if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+    }
+    ctx.closePath(); ctx.fill(); ctx.stroke();
+  }
+  ctx.restore();
 }
 
-export const PLAY_AGAIN = { x: W / 2 - 100, y: 222, w: 200, h: 50 };
+// In-game guided cues (v2 tutorial layer): pulsing rings + short labels that
+// fade once the player has done the thing. Drawn offset from beams so they
+// never hide the light path.
+export function drawTutorialCues(ctx, state, trace) {
+  if (!state.started || state.escaped) return;
+  const pulse = 0.55 + 0.45 * Math.sin(state.now / 220);
+  ctx.save();
+  ctx.textAlign = 'center';
+  // Lock 1: "drag me" pulse on mirror A until first touched
+  if (state.stage === 1 && !state.mirrorTouched) {
+    const s = LAYOUT.mirrorStands[0];
+    ctx.strokeStyle = '#ffd60a';
+    ctx.globalAlpha = pulse;
+    ctx.lineWidth = 4;
+    ctx.beginPath(); ctx.arc(s.x, s.y, 44 + 5 * Math.sin(state.now / 220), 0, 7); ctx.stroke();
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = '#ffd60a';
+    ctx.font = '800 17px system-ui, sans-serif';
+    ctx.fillText('drag to bend the light', s.x, s.y - 62);
+    // arrow toward the top socket
+    const t = LAYOUT.sockets[0];
+    ctx.strokeStyle = 'rgba(255,214,10,0.65)';
+    ctx.lineWidth = 3;
+    ctx.setLineDash([8, 8]);
+    ctx.beginPath(); ctx.moveTo(s.x + 40, s.y - 40); ctx.lineTo(t.x - 60, t.y + 30); ctx.stroke();
+    ctx.setLineDash([]);
+  }
+  // Lock 2 entry: pulse the drawer prism until taken
+  if (state.drawerCue && !state.hasPrism) {
+    const d = LAYOUT.drawer;
+    ctx.strokeStyle = '#ffd60a'; ctx.globalAlpha = pulse; ctx.lineWidth = 4;
+    ctx.strokeRect(d.x - 6, d.y - 6, d.w + 12, d.h + 12);
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = '#ffd60a';
+    ctx.font = '800 17px system-ui, sans-serif';
+    ctx.fillText('take the prism', d.x + d.w / 2, d.y - 16);
+  }
+  // Lock 3 entry: pulse the cabinet lens until taken
+  if (state.lensCue && !state.hasLens) {
+    const c = LAYOUT.cabinet;
+    ctx.strokeStyle = '#ffd60a'; ctx.globalAlpha = pulse; ctx.lineWidth = 4;
+    ctx.strokeRect(c.x - 6, c.y - 6, c.w + 12, c.h + 12);
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = '#ffd60a';
+    ctx.font = '800 17px system-ui, sans-serif';
+    ctx.fillText('take the imprint lens', c.x + c.w / 2, c.y - 16);
+  }
+  // Lock 3: beam legend — dashed = remembered, solid = live. Sits in the
+  // quiet floor band left of mirror D, clear of the beams.
+  if (state.stage >= 3 && state.afterglow) {
+    const x = 64, y = 452, w = 252, h = 64;
+    ctx.fillStyle = 'rgba(10,15,24,0.82)';
+    ctx.fillRect(x, y, w, h);
+    ctx.strokeStyle = '#41557e'; ctx.lineWidth = 2;
+    ctx.strokeRect(x, y, w, h);
+    ctx.strokeStyle = AFTERGLOW_CSS; ctx.lineWidth = 5; ctx.setLineDash([12, 8]);
+    ctx.beginPath(); ctx.moveTo(x + 16, y + 22); ctx.lineTo(x + 76, y + 22); ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = '#eaf2ff'; ctx.font = '700 15px system-ui, sans-serif'; ctx.textAlign = 'left';
+    ctx.fillText('remembered light', x + 88, y + 28);
+    // live swatch: three solid colour thirds (live beams are saturated)
+    const thirds = ['#ff4438', '#3fe06a', '#3f8cff'];
+    thirds.forEach((c, i) => {
+      ctx.strokeStyle = c; ctx.lineWidth = 5;
+      ctx.beginPath(); ctx.moveTo(x + 16 + i * 21, y + 48); ctx.lineTo(x + 36 + i * 21, y + 48); ctx.stroke();
+    });
+    ctx.fillStyle = '#eaf2ff';
+    ctx.fillText('live light', x + 88, y + 54);
+    ctx.textAlign = 'center';
+  }
+  ctx.restore();
+}
 
-function drawEscapeOverlay(ctx, state) {
-  // Kept high and light: the open gold door below stays the picture.
-  ctx.fillStyle = 'rgba(6,9,20,0.12)';
-  ctx.fillRect(0, 84, W, 220);
-  text(ctx, 'ESCAPED', W / 2, 156, '#ffd65a', 44);
-  ctx.fillStyle = 'rgba(6,9,20,0.72)';
-  ctx.fillRect(W / 2 - 260, 168, 520, 30);
-  const secs = formatTime(state.escapeAt - state.startAt);
-  text(ctx, `White from memory and light — ${secs}, ${state.imprints} imprint${state.imprints === 1 ? '' : 's'}`,
-    W / 2, 189, '#e8eefc', 15);
-  ctx.strokeStyle = '#c9a24d';
-  ctx.lineWidth = 2;
-  ctx.strokeRect(PLAY_AGAIN.x, PLAY_AGAIN.y, PLAY_AGAIN.w, PLAY_AGAIN.h);
-  text(ctx, 'PLAY AGAIN', W / 2, PLAY_AGAIN.y + 32, '#ffd65a', 17);
+export function drawEscape(ctx, state) {
+  if (!state.escaped || state.suppressEscapeOverlay) return;
+  const p = Math.min(1, (state.now - state.escapeAt) / 900);
+  ctx.fillStyle = `rgba(255,243,207,${0.05 * p})`;
+  ctx.fillRect(0, 0, W, H);
+  if (p < 1) return;
+  ctx.fillStyle = 'rgba(6,9,16,0.12)';
+  ctx.fillRect(0, 0, W, H);
+  ctx.textAlign = 'center';
+  // v2: banner lifted into the quiet band under the HUD so it stops
+  // crossing the beams; a swatch legend under it teaches the win in one
+  // glance: dashed remembered + solid live = white.
+  ctx.fillStyle = '#fff3cf';
+  ctx.font = '800 38px system-ui, sans-serif';
+  ctx.fillText('ESCAPED', W / 2, 120);
+  const secs = Math.floor((state.escapeAt - state.startAt) / 1000);
+  ctx.fillStyle = 'rgba(6,9,16,0.55)';
+  ctx.fillRect(W / 2 - 390, 132, 780, 34);
+  ctx.fillStyle = '#cfe0ff';
+  ctx.font = '600 19px system-ui, sans-serif';
+  ctx.fillText(`White light, remembered and live together.  Time ${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')} · imprints ${state.imprints}`, W / 2, 155);
+  // legend: dashed swatch + solid swatch = white swatch
+  const ly = 190;
+  ctx.strokeStyle = AFTERGLOW_CSS; ctx.lineWidth = 6; ctx.setLineDash([12, 8]); ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.moveTo(W / 2 - 190, ly); ctx.lineTo(W / 2 - 110, ly); ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.fillStyle = '#eaf2ff'; ctx.font = '800 20px system-ui, sans-serif';
+  ctx.fillText('+', W / 2 - 88, ly + 7);
+  ctx.strokeStyle = '#3f8cff'; ctx.lineWidth = 6;
+  ctx.beginPath(); ctx.moveTo(W / 2 - 66, ly); ctx.lineTo(W / 2 + 14, ly); ctx.stroke();
+  ctx.fillStyle = '#eaf2ff';
+  ctx.fillText('=', W / 2 + 36, ly + 7);
+  ctx.fillStyle = '#ffffff'; ctx.strokeStyle = '#fff3cf'; ctx.lineWidth = 3;
+  ctx.beginPath(); ctx.arc(W / 2 + 76, ly, 15, 0, 7); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = '#a9bde0'; ctx.font = '600 14px system-ui, sans-serif';
+  ctx.fillText('remembered', W / 2 - 150, ly + 26);
+  ctx.fillText('live', W / 2 - 26, ly + 26);
+  ctx.fillText('white', W / 2 + 76, ly + 26);
+  ctx.fillStyle = '#1c2a47';
+  ctx.fillRect(W / 2 - 110, 222, 220, 50);
+  ctx.strokeStyle = '#ffd60a'; ctx.lineWidth = 2.5;
+  ctx.strokeRect(W / 2 - 110, 222, 220, 50);
+  ctx.fillStyle = '#ffd60a';
+  ctx.font = '800 20px system-ui, sans-serif';
+  ctx.fillText('PLAY AGAIN', W / 2, 254);
 }

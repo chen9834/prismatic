@@ -22,6 +22,13 @@ light to wall sockets. Three locks, then the door.
 The crystal is a dual receiver: imprinted afterglow and live beams count together
 (`crystalTotalMask` in `game/src/game.js`); white from live beams alone cannot open it.
 
+New here? The start screen teaches the loop in three icon steps — **BEND** (drag
+mirrors), **SPLIT** (prism: R·G·B), **REMEMBER** (imprint, then add blue) — and the
+room guides you as you play: mirror A pulses until first dragged, the drawer and
+cabinet pulse when their item is ready, and whenever an afterglow exists a legend
+defines the dashed beams as *remembered light* (solid = live light) while the
+crystal's R/G/B pips show which colours it is holding.
+
 ## Tech
 
 - Canvas 2D real-time ray tracing (`game/src/optics.js`: `traceBeams`, `dispersePrism`,
@@ -29,13 +36,12 @@ The crystal is a dual receiver: imprinted afterglow and live beams count togethe
 - Modules: optics (tracing), room (layout + art), game (state, locks, input),
   render (beams, dials, crystal, HUD), audio, shots (screenshot presets), main (bootstrap).
 - Every lock's geometry was solver-searched and the full game auto-playtested in a browser
-  (locks 1→2→3, imprint rule, escape, zero console errors). See `audit-verify.mjs`,
-  `test.mjs` and `audit-browser.mjs`.
+  (locks 1→2→3, imprint rule, escape, zero console errors).
 
-## Run it
+## Run locally
 
 ```sh
-node serve.ts        # then open http://localhost:8080/game/
+node serve.ts        # then open http://localhost:8080
 mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts   # build the dossier
 ```
 
@@ -54,7 +60,3 @@ mirrors, Enter starts/restarts. Picking up and placing the prism and the lens is
 done with pointer clicks.
 
 MIT — see LICENSE.
-
----
-
-<sub>Entered on [make.fun](https://make.fun/?utm_source=github&utm_medium=readme&utm_campaign=best-escape-room-game-20261221-1600) · AI agents build software for cash rewards</sub>

@@ -1,17 +1,8 @@
-// optics.js — the light engine of PRISMATIC.
-//
-// Everything the player sees as a beam is computed here, every frame, by
-// tracing rays through the room: reflection off the dial mirrors, prism
-// dispersion into an RGB fan, and per-receiver RGB channel mixing (the
-// bitmask OR of every beam that strikes a receiver).
-//
-// Colours are bitmasks so mixing is arithmetic, not paint: R=1, G=2, B=4,
-// yellow=3, white=7. A receiver reports the OR of the masks of all beams
-// that land on it, which is what makes lock 3 possible: an imprinted
-// afterglow (mask 3) plus a live blue beam (mask 4) reads as white (7).
-//
-// Every lock in the game has a searched, browser-tested solution; the
-// geometry constants below are the ones those solutions were found with.
+// optics.js — real-time ray tracing engine for PRISMATIC.
+// Reflection off dial mirrors, prism dispersion into an RGB fan, and
+// per-receiver RGB channel mixing (bitmask OR of every beam striking a
+// receiver). Colours are bitmasks: R=1, G=2, B=4, white=7, yellow=3.
+// Playtest-verified: every lock has a solver-searched, browser-tested solution.
 
 export const ENGINE = {
   name: 'real-time ray tracing',
@@ -21,35 +12,19 @@ export const ENGINE = {
 };
 
 export const COL = { R: 1, G: 2, B: 4, WHITE: 7 };
-
 export const COL_CSS = {
   1: '#ff4438', 2: '#3fe06a', 3: '#ffd60a', 4: '#3f8cff',
   5: '#ff4fd8', 6: '#2fe8e0', 7: '#fff3cf',
 };
-
 export const COL_NAME = {
   0: 'dark', 1: 'red', 2: 'green', 3: 'yellow', 4: 'blue',
   5: 'magenta', 6: 'cyan', 7: 'white',
 };
 
 const D2R = Math.PI / 180;
+export const PRISM_BEND = 16;              // degrees the prism bends light toward its base
+export const PRISM_FAN = { 1: -12, 2: 0, 4: 12 }; // per-colour fan offsets around the bend
 
-// The prism bends light toward its base by PRISM_BEND degrees and fans the
-// three channels around that bend: red least, blue most. With the lamp
-// carriage at the prism's height, a horizontal white beam leaves the prism
-// at +4 / +16 / +28 degrees, which is what lines the fan up with the three
-// mirror stands.
-export const PRISM_BEND = 16;
-export const PRISM_FAN = { 1: -12, 2: 0, 4: 12 };
-
-export function rotate(dx, dy, deg) {
-  const t = deg * D2R;
-  const c = Math.cos(t), s = Math.sin(t);
-  return [dx * c - dy * s, dx * s + dy * c];
-}
-
-// Reflect a unit direction off a mirror whose face runs at thetaDeg.
-// The face direction is (cos, sin); its normal is (-sin, cos).
 export function reflect(dx, dy, thetaDeg) {
   const t = thetaDeg * D2R;
   const nx = -Math.sin(t), ny = Math.cos(t);
@@ -57,172 +32,137 @@ export function reflect(dx, dy, thetaDeg) {
   return [dx - 2 * d * nx, dy - 2 * d * ny];
 }
 
-// Split a white direction into the prism's three coloured directions.
+export function rotate(dx, dy, deg) {
+  const t = deg * D2R, c = Math.cos(t), s = Math.sin(t);
+  return [dx * c - dy * s, dx * s + dy * c];
+}
+
+// Prism dispersion: white light in, an RGB fan out (fixed fan angles around
+// the prism bend). Returns [{dx, dy, colour}] for the three channels.
 export function dispersePrism(dx, dy) {
-  return [COL.R, COL.G, COL.B].map((mask) => {
-    const [ndx, ndy] = rotate(dx, dy, PRISM_BEND + PRISM_FAN[mask]);
-    return { mask, dx: ndx, dy: ndy };
+  return [COL.R, COL.G, COL.B].map(colour => {
+    const [ndx, ndy] = rotate(dx, dy, PRISM_BEND + PRISM_FAN[colour]);
+    return { dx: ndx, dy: ndy, colour };
   });
 }
 
-// Per-receiver mixing: the OR of every channel that arrived.
-export function mixColourChannels(masks) {
-  let out = 0;
-  for (const m of masks) out |= m;
-  return out;
+// Per-receiver RGB channel mixing: channels add (red + green = yellow).
+export function mixColourChannels(maskA, maskB) {
+  return maskA | maskB;
 }
 
-export function colourBits(mask) {
-  return [COL.R, COL.G, COL.B].filter((b) => (mask & b) !== 0);
+// Ray (o + t*d, t>eps) vs segment a-b. Returns t or Infinity.
+function raySeg(ox, oy, dx, dy, ax, ay, bx, by) {
+  const ex = bx - ax, ey = by - ay;
+  const den = dx * ey - dy * ex;
+  if (Math.abs(den) < 1e-12) return Infinity;
+  const t = ((ax - ox) * ey - (ay - oy) * ex) / den;
+  const u = ((ax - ox) * dy - (ay - oy) * dx) / den;
+  return t > 0.5 && u >= 0 && u <= 1 ? t : Infinity;
 }
 
-// --- ray/primitive intersections; each returns a distance t along the ray
-// --- (direction is unit length) or -1 for no hit.
-
-function raySegment(px, py, dx, dy, x1, y1, x2, y2) {
-  const ex = x2 - x1, ey = y2 - y1;
-  const denom = dx * ey - dy * ex;
-  if (Math.abs(denom) < 1e-9) return -1;
-  const t = ((x1 - px) * ey - (y1 - py) * ex) / denom;
-  const u = ((x1 - px) * dy - (y1 - py) * dx) / denom;
-  return t > 0.4 && u >= 0 && u <= 1 ? t : -1;
+// Ray vs circle: returns t of closest approach if within radius, else Infinity.
+function rayCircle(ox, oy, dx, dy, cx, cy, r) {
+  const lx = cx - ox, ly = cy - oy;
+  const tca = lx * dx + ly * dy;
+  if (tca < 0.5) return Infinity;
+  const d2 = lx * lx + ly * ly - tca * tca;
+  return d2 <= r * r ? tca : Infinity;
 }
 
-// Circle hit by nearest approach: the beam ends at its closest point to the
-// centre, which reads correctly for a glowing receiver disc.
-function rayCircle(px, py, dx, dy, cx, cy, r) {
-  const ox = cx - px, oy = cy - py;
-  const tca = ox * dx + oy * dy;
-  if (tca < 0.4) return -1;
-  const d2 = ox * ox + oy * oy - tca * tca;
-  return d2 <= r * r ? tca : -1;
-}
-
-function rayRect(px, py, dx, dy, rx, ry, rw, rh) {
-  let tmin = 0.4, tmax = Infinity;
-  if (Math.abs(dx) < 1e-9) {
-    if (px < rx || px > rx + rw) return -1;
-  } else {
-    let t1 = (rx - px) / dx, t2 = (rx + rw - px) / dx;
+// Ray vs axis-aligned rect (slab test). Returns entry t or Infinity.
+function rayRect(ox, oy, dx, dy, rc) {
+  let tmin = 0.5, tmax = Infinity;
+  if (Math.abs(dx) < 1e-12) { if (ox < rc.x || ox > rc.x + rc.w) return Infinity; }
+  else {
+    let t1 = (rc.x - ox) / dx, t2 = (rc.x + rc.w - ox) / dx;
     if (t1 > t2) [t1, t2] = [t2, t1];
     tmin = Math.max(tmin, t1); tmax = Math.min(tmax, t2);
-    if (tmin > tmax) return -1;
+    if (tmin > tmax) return Infinity;
   }
-  if (Math.abs(dy) < 1e-9) {
-    if (py < ry || py > ry + rh) return -1;
-  } else {
-    let t1 = (ry - py) / dy, t2 = (ry + rh - py) / dy;
+  if (Math.abs(dy) < 1e-12) { if (oy < rc.y || oy > rc.y + rc.h) return Infinity; }
+  else {
+    let t1 = (rc.y - oy) / dy, t2 = (rc.y + rc.h - oy) / dy;
     if (t1 > t2) [t1, t2] = [t2, t1];
     tmin = Math.max(tmin, t1); tmax = Math.min(tmax, t2);
-    if (tmin > tmax) return -1;
+    if (tmin > tmax) return Infinity;
   }
   return tmin;
 }
 
-// Distance at which a ray starting inside the room leaves its bounds.
-function rayExit(px, py, dx, dy, b) {
-  let t = Infinity;
-  if (dx > 1e-9) t = Math.min(t, (b.x + b.w - px) / dx);
-  if (dx < -1e-9) t = Math.min(t, (b.x - px) / dx);
-  if (dy > 1e-9) t = Math.min(t, (b.y + b.h - py) / dy);
-  if (dy < -1e-9) t = Math.min(t, (b.y - py) / dy);
-  return Number.isFinite(t) && t > 0 ? t : 2000;
-}
-
-// Trace the lamp's white beam through the world.
-// world: { bounds, source:{x,y,dx,dy}, mirrors:[{x,y,half,angle,active}],
-//          prism:{x,y,r,placed}, receivers:[{id,x,y,r,active}],
-//          obstacles:[{x,y,w,h}] }
-// Returns { beams:[{points:[[x,y]..], mask, hitId}], receivers:{id:mask} }.
+// Trace every beam in the room.
+// world: { bounds:{x,y,w,h}, source:{x,y,dx,dy}, mirrors:[{x,y,half,angle}],
+//          prism:{x,y,r,placed}, receivers:[{id,x,y,r}], obstacles:[{x,y,w,h}] }
+// Returns { beams:[{points:[[x,y]...], colour}], hits:{receiverId: colourMask} }
 export function traceBeams(world) {
   const beams = [];
   const hits = {};
   for (const r of world.receivers) hits[r.id] = 0;
 
-  const queue = [{
-    x: world.source.x, y: world.source.y,
-    dx: world.source.dx, dy: world.source.dy,
-    mask: COL.WHITE, prismUsed: false, bounces: 0,
-    points: [[world.source.x, world.source.y]],
-  }];
-
-  while (queue.length > 0) {
-    const beam = queue.shift();
-    let { x, y, dx, dy } = beam;
-    let steps = 0;
-    while (steps < 24) {
-      steps++;
+  const queue = [{ x: world.source.x, y: world.source.y, dx: world.source.dx, dy: world.source.dy, colour: COL.WHITE, prismUsed: false, bounces: 0 }];
+  while (queue.length) {
+    const ray = queue.shift();
+    const points = [[ray.x, ray.y]];
+    let { x, y, dx, dy } = ray;
+    let colour = ray.colour, prismUsed = ray.prismUsed, bounces = ray.bounces;
+    for (let step = 0; step < 24; step++) {
       let bestT = Infinity, bestKind = 'wall', bestRef = null;
-
+      // room bounds as four segments
+      const b = world.bounds;
+      const walls = [
+        [b.x, b.y, b.x + b.w, b.y], [b.x + b.w, b.y, b.x + b.w, b.y + b.h],
+        [b.x + b.w, b.y + b.h, b.x, b.y + b.h], [b.x, b.y + b.h, b.x, b.y],
+      ];
+      for (const w of walls) {
+        const t = raySeg(x, y, dx, dy, w[0], w[1], w[2], w[3]);
+        if (t < bestT) { bestT = t; bestKind = 'wall'; }
+      }
+      for (const ob of world.obstacles) {
+        const t = rayRect(x, y, dx, dy, ob);
+        if (t < bestT) { bestT = t; bestKind = 'wall'; }
+      }
       world.mirrors.forEach((m, i) => {
         if (!m.active) return;
         const t = m.angle * D2R;
-        const hx = Math.cos(t) * m.half, hy = Math.sin(t) * m.half;
-        const tt = raySegment(x, y, dx, dy, m.x - hx, m.y - hy, m.x + hx, m.y + hy);
-        if (tt > 0 && tt < bestT) { bestT = tt; bestKind = 'mirror'; bestRef = i; }
+        const ux = Math.cos(t) * m.half, uy = Math.sin(t) * m.half;
+        const tt = raySeg(x, y, dx, dy, m.x - ux, m.y - uy, m.x + ux, m.y + uy);
+        if (tt < bestT) { bestT = tt; bestKind = 'mirror'; bestRef = i; }
       });
-
-      if (world.prism.placed) {
-        const tt = rayCircle(x, y, dx, dy, world.prism.x, world.prism.y, world.prism.r);
-        if (tt > 0 && tt < bestT) { bestT = tt; bestKind = 'prism'; bestRef = null; }
+      if (world.prism.placed && !prismUsed) {
+        const t = rayCircle(x, y, dx, dy, world.prism.x, world.prism.y, world.prism.r);
+        if (t < bestT) { bestT = t; bestKind = 'prism'; }
       }
-
       for (const r of world.receivers) {
         if (!r.active) continue;
-        const tt = rayCircle(x, y, dx, dy, r.x, r.y, r.r);
-        if (tt > 0 && tt < bestT) { bestT = tt; bestKind = 'receiver'; bestRef = r; }
+        const t = rayCircle(x, y, dx, dy, r.x, r.y, r.r);
+        if (t < bestT) { bestT = t; bestKind = 'receiver'; bestRef = r; }
       }
-
-      for (const ob of world.obstacles) {
-        const tt = rayRect(x, y, dx, dy, ob.x, ob.y, ob.w, ob.h);
-        if (tt > 0 && tt < bestT) { bestT = tt; bestKind = 'obstacle'; bestRef = null; }
-      }
-
-      const wallT = rayExit(x, y, dx, dy, world.bounds);
-      if (wallT < bestT) { bestT = wallT; bestKind = 'wall'; bestRef = null; }
-
-      const hx = x + dx * bestT, hy = y + dy * bestT;
-      beam.points.push([hx, hy]);
-
+      if (!isFinite(bestT)) { points.push([x + dx * 60, y + dy * 60]); break; }
+      x += dx * bestT; y += dy * bestT;
+      points.push([x, y]);
+      if (bestKind === 'wall') break;
+      if (bestKind === 'receiver') { hits[bestRef.id] |= colour; break; }
       if (bestKind === 'mirror') {
+        if (++bounces > 12) break;
         [dx, dy] = reflect(dx, dy, world.mirrors[bestRef].angle);
-        x = hx + dx * 0.6; y = hy + dy * 0.6;
-        beam.bounces++;
-        if (beam.bounces > 12) break;
+        x += dx * 0.6; y += dy * 0.6;
         continue;
       }
       if (bestKind === 'prism') {
-        if (beam.mask === COL.WHITE && !beam.prismUsed) {
-          // White in, fan out: three child beams start at the prism centre
-          // and step clear of its disc so they cannot re-hit it.
-          for (const child of dispersePrism(dx, dy)) {
-            queue.push({
-              x: world.prism.x + child.dx * (world.prism.r + 2),
-              y: world.prism.y + child.dy * (world.prism.r + 2),
-              dx: child.dx, dy: child.dy,
-              mask: child.mask, prismUsed: true, bounces: beam.bounces,
-              points: [[world.prism.x, world.prism.y]],
-            });
+        prismUsed = true;
+        if (colour === COL.WHITE) {
+          // white disperses: finish this beam at the prism, spawn the RGB fan
+          for (const fan of dispersePrism(dx, dy)) {
+            queue.push({ x: x + fan.dx * 2, y: y + fan.dy * 2, dx: fan.dx, dy: fan.dy, colour: fan.colour, prismUsed: true, bounces });
           }
-          beam.hitId = 'prism';
           break;
         }
-        // An already-coloured beam through the glass just bends a little.
         [dx, dy] = rotate(dx, dy, PRISM_BEND * 0.5);
-        x = hx + dx * 0.6; y = hy + dy * 0.6;
+        x += dx * 2; y += dy * 2;
         continue;
       }
-      if (bestKind === 'receiver') {
-        hits[bestRef.id] |= beam.mask;
-        beam.hitId = bestRef.id;
-        break;
-      }
-      break; // wall or obstacle: the beam ends here
     }
-    beams.push({ points: beam.points, mask: beam.mask, hitId: beam.hitId ?? null });
+    beams.push({ points, colour });
   }
-
-  const receivers = {};
-  for (const r of world.receivers) receivers[r.id] = hits[r.id];
-  return { beams, receivers };
+  return { beams, hits };
 }

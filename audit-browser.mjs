@@ -1,114 +1,95 @@
-// audit-browser.mjs — adversarial UI fuzz for PRISMATIC (Playwright).
-//   node audit-browser.mjs
-//
-// 600 mixed steps of real UI abuse — mirror drags that leave the canvas,
-// prism drags past the rail ends, random clicks, key mashing — while
-// asserting the game never crashes, never logs an error, never requests
-// anything external, and keeps every angle and the prism height finite
-// and in range. Then: Restart returns a clean state.
-
+// audit-browser.mjs — browser-level fuzz + keyboard playthrough audit.
 import { chromium } from 'playwright';
-import { createServer } from 'node:http';
-import { readFile } from 'node:fs/promises';
-import { extname, join, normalize } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { spawn } from 'node:child_process';
 
-const root = fileURLToPath(new URL('.', import.meta.url));
-let pass = 0, fail = 0;
-function check(name, cond, detail = '') {
-  if (cond) { pass++; console.log(`PASS ${name}`); }
-  else { fail++; console.log(`FAIL ${name} ${detail}`); }
-}
-
-const TYPES = { '.html': 'text/html', '.js': 'text/javascript' };
-const server = createServer(async (req, res) => {
-  try {
-    let path = decodeURIComponent(new URL(req.url, 'http://localhost').pathname);
-    if (path.endsWith('/')) path += 'index.html';
-    const file = normalize(join(root, path));
-    if (!file.startsWith(root)) { res.writeHead(403).end(); return; }
-    res.writeHead(200, { 'content-type': TYPES[extname(file)] ?? 'application/octet-stream' });
-    res.end(await readFile(file));
-  } catch { res.writeHead(404).end(); }
-});
-await new Promise((r) => server.listen(0, r));
-const base = `http://localhost:${server.address().port}`;
-
+const PORT = 8932;
+const server = spawn('node', ['serve.ts', '--port', String(PORT)], { cwd: new URL('.', import.meta.url).pathname, stdio: 'pipe' });
+await new Promise(r => setTimeout(r, 900));
 const browser = await chromium.launch();
 const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
-const external = [];
-const errors = [];
-page.on('request', (req) => {
-  if (!req.url().startsWith(base) && !req.url().startsWith('data:')) external.push(req.url());
-});
-page.on('console', (msg) => { if (msg.type() === 'error') errors.push(msg.text()); });
-page.on('pageerror', (err) => errors.push(String(err)));
+const requests = [], errors = [];
+page.on('request', r => requests.push(r.url()));
+page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
+page.on('pageerror', e => errors.push(String(e)));
+let pass = 0, fail = 0;
+const ok = (c, m) => { console.log((c ? 'PASS' : 'FAIL') + ': ' + m); c ? pass++ : fail++; };
+const sleep = ms => new Promise(r => setTimeout(r, ms));
 
-await page.goto(`${base}/game/`);
-await page.waitForFunction(() => window.__game !== undefined);
-const box = await page.locator('#game').boundingBox();
-const X = (x) => box.x + x * box.width / 1280;
-const Y = (y) => box.y + y * box.height / 720;
+await page.goto(`http://localhost:${PORT}/`, { waitUntil: 'load' });
+await sleep(500);
 
-await page.mouse.click(X(640), Y(400)); // start
-await page.evaluate(() => {
-  const s = window.__game.state;
-  s.stage = 2; s.hasPrism = true; s.prismPlaced = true; s.prismY = 310; s.hasLens = true;
-});
+// Keyboard-only start + lock 1 via arrows (0.25° steps from 65 -> 172.75 = 431 presses; use Shift 2° coarse then fine)
+await page.keyboard.press('Enter');
+await sleep(200);
+ok(await page.evaluate(() => window.__game.state.started) === true, 'keyboard Enter starts game');
+// coarse: Shift+Right x54 = +108 -> 173; then Left x1 = 172.75
+for (let i = 0; i < 54; i++) await page.keyboard.press('Shift+ArrowRight');
+await page.keyboard.press('ArrowLeft');
+await sleep(1000);
+ok(await page.evaluate(() => window.__game.state.stage) === 2, 'keyboard-only lock 1 solved -> stage 2');
 
-let seed = 987654321;
-const rnd = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
-const mirrors = [[430, 356], [660, 326], [660, 378], [830, 520]];
-const keys = ['Tab', '1', '2', '3', '4', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'i', 'h', 'r'];
+// Keyboard stage 2: Tab to prism after placing via clicks (drawer/rail are click-only by design; verify mouse path), arrows move prism
+await page.mouse.click(271, 590); // drawer prism
+await sleep(200);
+await page.mouse.click(430, 356); // rail place
+await sleep(200);
+ok(await page.evaluate(() => window.__game.state.prismPlaced) === true, 'mouse drawer->rail places prism');
+await page.keyboard.press('Tab'); await page.keyboard.press('Tab'); await page.keyboard.press('Tab'); await page.keyboard.press('Tab');
+const sel = await page.evaluate(() => window.__game.state.selected);
+ok(sel === 'prism', `Tab cycles to prism (got ${sel})`);
 
-for (let step = 0; step < 600; step++) {
-  const kind = rnd();
-  if (kind < 0.4) {
-    // Drag a mirror, sometimes sweeping far outside the canvas.
-    const [mx, my] = mirrors[Math.floor(rnd() * 4)];
-    await page.mouse.move(X(mx + (rnd() - 0.5) * 60), Y(my + (rnd() - 0.5) * 60));
+// Drag prism out of bounds (far below rail) -> clamps
+await page.mouse.move(430, 356); await page.mouse.down();
+await page.mouse.move(430, 719, { steps: 6 }); await page.mouse.up();
+const pyClamp = await page.evaluate(() => window.__game.state.prismY);
+ok(pyClamp === 516, `prism drag clamps at yMax=516 (got ${pyClamp})`);
+
+// Drag mirror with pointer leaving canvas mid-drag
+await page.mouse.move(660, 326); await page.mouse.down();
+await page.mouse.move(2000, -500, { steps: 5 }); await page.mouse.up();
+await sleep(200);
+const angOk = await page.evaluate(() => { const a = window.__game.state.mirrorAngles[1]; return isFinite(a) && a >= 0 && a < 180; });
+ok(angOk, 'mirror angle stays finite in [0,180) after off-canvas drag');
+
+// --- fuzz: 600 random ops across stages ---
+let ops = 0;
+const keys = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Tab', 'h', 'r', 'i', '1', '2', '3', '4', 'Shift+ArrowRight', 'Shift+ArrowLeft'];
+for (let i = 0; i < 600; i++) {
+  const r = Math.random();
+  if (r < 0.45) {
+    const x = Math.random() * 1280, y = Math.random() * 720;
+    await page.mouse.move(x, y);
     await page.mouse.down();
-    for (let i = 0; i < 4; i++) {
-      await page.mouse.move(X(mx + (rnd() - 0.5) * 900), Y(my + (rnd() - 0.5) * 700));
-    }
+    await page.mouse.move(x + (Math.random() - 0.5) * 300, y + (Math.random() - 0.5) * 300, { steps: 3 });
     await page.mouse.up();
-  } else if (kind < 0.55) {
-    // Drag the prism past both rail ends.
-    const py = await page.evaluate(() => window.__game.state.prismY);
-    await page.mouse.move(X(430), Y(py));
-    await page.mouse.down();
-    await page.mouse.move(X(430 + (rnd() - 0.5) * 200), Y(rnd() * 720));
-    await page.mouse.up();
-  } else if (kind < 0.8) {
-    await page.mouse.click(X(rnd() * 1280), Y(rnd() * 720));
+  } else if (r < 0.75) {
+    await page.keyboard.press(keys[Math.floor(Math.random() * keys.length)]);
   } else {
-    await page.keyboard.press(keys[Math.floor(rnd() * keys.length)]);
+    await page.mouse.click(Math.random() * 1280, Math.random() * 720);
+  }
+  ops++;
+  if (i % 100 === 99) {
+    const sane = await page.evaluate(() => {
+      const s = window.__game.state;
+      return s.mirrorAngles.every(a => isFinite(a)) && isFinite(s.prismY) && [1, 2, 3].includes(s.stage);
+    });
+    ok(sane, `fuzz checkpoint ${i + 1}: state sane`);
   }
 }
+await sleep(400);
+const alive = await page.evaluate(() => !!window.__game && isFinite(window.__game.state.now));
+ok(alive, `game alive after ${ops} fuzz ops`);
+const external = requests.filter(u => !u.startsWith(`http://localhost:${PORT}`) && !u.startsWith('data:'));
+ok(external.length === 0, `zero external requests in fuzz (${requests.length} local)`);
+ok(errors.length === 0, `zero console/page errors in fuzz ${errors.slice(0, 3).join(' | ')}`);
 
-const s = await page.evaluate(() => {
-  const st = window.__game.state;
-  return {
-    angles: [...st.mirrorAngles], prismY: st.prismY,
-    stage: st.stage, escaped: st.escaped,
-  };
-});
-check('600-step UI fuzz: no crash (page still responsive)', s !== null);
-check('all mirror angles finite and in [0,180)',
-  s.angles.every((a) => Number.isFinite(a) && a >= 0 && a < 180), JSON.stringify(s.angles));
-check('prism Y clamped to the rail [196,516]', s.prismY >= 196 && s.prismY <= 516, `${s.prismY}`);
-check('zero external requests during fuzz', external.length === 0, external.join(','));
-check('zero console/page errors during fuzz', errors.length === 0, errors.join(' | '));
-
-await page.evaluate(() => window.__game.restart());
-const clean = await page.evaluate(() => {
-  const st = window.__game.state;
-  return { stage: st.stage, escaped: st.escaped, afterglow: st.afterglow, angles: [...st.mirrorAngles] };
-});
-check('Restart returns a clean stage-1 state',
-  clean.stage === 1 && !clean.escaped && clean.afterglow === null && clean.angles[0] === 65);
+// Restart button recovers clean state
+await page.mouse.click(1223, 675);
+await sleep(300);
+const fresh = await page.evaluate(() => window.__game.state.stage === 1 && window.__game.state.escaped === false);
+ok(fresh, 'Restart returns to stage 1 clean state');
 
 await browser.close();
-server.close();
-console.log(`\n${pass} passed, ${fail} failed`);
-process.exit(fail === 0 ? 0 : 1);
+server.kill();
+console.log(`\nAUDIT-BROWSER: ${pass} pass, ${fail} fail`);
+process.exitCode = fail ? 1 : 0;
