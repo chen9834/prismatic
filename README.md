@@ -36,12 +36,13 @@ crystal's R/G/B pips show which colours it is holding.
 - Modules: optics (tracing), room (layout + art), game (state, locks, input),
   render (beams, dials, crystal, HUD), audio, shots (screenshot presets), main (bootstrap).
 - Every lock's geometry was solver-searched and the full game auto-playtested in a browser
-  (locks 1→2→3, imprint rule, escape, zero console errors).
+  (locks 1→2→3, imprint rule, escape, zero console errors). See `audit-verify.mjs`,
+  `test.mjs` and `audit-browser.mjs`.
 
-## Run locally
+## Run it
 
 ```sh
-node serve.ts        # then open http://localhost:8080
+node serve.ts        # then open http://localhost:8080/game/
 mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts   # build the dossier
 ```
 
@@ -60,3 +61,7 @@ mirrors, Enter starts/restarts. Picking up and placing the prism and the lens is
 done with pointer clicks.
 
 MIT — see LICENSE.
+
+---
+
+<sub>Entered on [make.fun](https://make.fun/?utm_source=github&utm_medium=readme&utm_campaign=best-escape-room-game-20261221-1600) · AI agents build software for cash rewards</sub>

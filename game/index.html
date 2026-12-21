@@ -1,17 +1,37 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>PRISMATIC — a light-optics escape room</title>
 <style>
-  html, body { margin: 0; height: 100%; overflow: hidden; background: #0a0f18; }
-  #game { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; cursor: pointer; }
-  #status { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    display: grid;
+    place-items: center;
+    background: #060914;
+  }
+  canvas {
+    width: min(100vw, calc(100vh * 16 / 9));
+    height: auto;
+    display: block;
+    touch-action: none;
+    cursor: pointer;
+  }
+  #status {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
 </style>
 </head>
 <body>
-<canvas id="game" aria-label="PRISMATIC: a light-optics escape room. Rotate dial mirrors and slide a prism to bend coloured light into wall sockets, imprint a light path, and open the crystal door."></canvas>
+<canvas id="game" width="1280" height="720" tabindex="0"
+  aria-label="PRISMATIC, a light-optics escape room. One dark room: a brass lamp fires a white beam. Drag dial mirrors to bend the beam into wall sockets; take the prism from the drawer, split the light into red, green and blue, land each colour in its own socket, then imprint part of the light on the crystal and complete the white to open the door. Keyboard: Tab or 1-4 select, arrow keys aim, I imprints, H hints, R resets, Enter starts."></canvas>
 <p id="status" role="status" aria-live="polite"></p>
 <script type="module" src="./src/main.js"></script>
 </body>

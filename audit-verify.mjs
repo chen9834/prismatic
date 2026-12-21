@@ -1,154 +1,237 @@
-// audit-verify.mjs — independent deterministic audit of PRISMATIC solutions + error paths.
-import { traceBeams, COL } from './game/src/optics.js';
+// audit-verify.mjs — deterministic verification of PRISMATIC's geometry
+// and lock rules, no browser needed:  node audit-verify.mjs
+//
+// Every check recomputes from the game's own tracer (optics.js) and rules
+// (game.js): the searched solutions must land exactly, wrong light must be
+// refused, the imprint rule must hold, and 3000 random states must trace
+// without an exception. Exits non-zero on the first failure count > 0.
+
+import { COL, dispersePrism, mixColourChannels, reflect, traceBeams } from './game/src/optics.js';
 import { buildWorld } from './game/src/room.js';
-import { freshState, evaluateLocks, imprintAfterglow, handleClick, resetStage, SOLUTIONS, crystalTotalMask, snapshotCrystalBeams } from './game/src/game.js';
+import {
+  SOLUTIONS, STAGE1_START, STAGE2_START, clearImprint, crystalTotalMask,
+  freshState, imprint, snapshotCrystalBeams, update,
+} from './game/src/game.js';
+import { shotState } from './game/src/shots.js';
 
 let pass = 0, fail = 0;
-const ok = (c, m) => { console.log((c ? 'PASS' : 'FAIL') + ': ' + m); c ? pass++ : fail++; };
+function check(name, cond, detail = '') {
+  if (cond) { pass++; console.log(`PASS ${name}`); }
+  else { fail++; console.log(`FAIL ${name} ${detail}`); }
+}
 
-function mkState(stage, angles, prismY, prismPlaced, extra = {}) {
-  const s = freshState(1000);
-  s.stage = stage; s.mirrorAngles = [...angles]; s.prismY = prismY; s.prismPlaced = prismPlaced;
-  s.hasPrism = true; s.hasLens = true; s.started = true;
-  Object.assign(s, extra);
+function traceOf(s) { return traceBeams(buildWorld(s)); }
+
+function stage2State(angles, prismY = 310, placed = true) {
+  const s = freshState(0);
+  s.started = true; s.stage = 2;
+  s.hasPrism = true; s.prismPlaced = placed;
+  s.prismY = prismY; s.mirrorAngles = [...angles];
   return s;
 }
-const hits = s => traceBeams(buildWorld(s)).hits;
 
-// --- solution exactness ---
-const h1 = hits(mkState(1, SOLUTIONS.stage1, 356, false));
-ok(h1.sockTop === 7, `stage1 solution sockTop=7 (got ${h1.sockTop})`);
-const h2 = hits(mkState(2, SOLUTIONS.stage2.angles, SOLUTIONS.stage2.prismY, true));
-ok(h2.sockTop === 1 && h2.sockMid === 2 && h2.sockBot === 4, `stage2 solution exact RGB ${JSON.stringify(h2)}`);
-const h3a = hits(mkState(3, SOLUTIONS.stage3A.angles, SOLUTIONS.stage3A.prismY, true));
-ok(h3a.crystal === 3, `stage3A crystal=3 yellow (got ${h3a.crystal})`);
-const h3b = hits(mkState(3, SOLUTIONS.stage3B.angles, SOLUTIONS.stage3B.prismY, true));
-ok((h3b.crystal & 4) !== 0, `stage3B crystal has blue (got ${h3b.crystal})`);
-const hc = hits(mkState(3, SOLUTIONS.converge.angles, SOLUTIONS.converge.prismY, true));
-ok(hc.crystal === 7, `converge live crystal=7 (got ${hc.crystal})`);
+function stage3State(angles, prismY = 310) {
+  const s = stage2State(angles, prismY);
+  s.stage = 3; s.hasLens = true;
+  return s;
+}
 
-// --- solution tolerance windows (player feasibility) ---
-function window1() { const a = []; for (let x = 165; x <= 180; x += 0.05) { if (hits(mkState(1, [x, 0, 0, 0], 356, false)).sockTop === 7) a.push(x); } return a.length ? [a[0], a[a.length - 1], a.length] : null; }
-console.log('stage1 angle window:', JSON.stringify(window1()));
-function tol(stage, base, py, key) {
-  const good = [];
-  for (let d = -3; d <= 3; d += 0.05) {
-    const ang = [...base]; ang[key] = base[key] + d;
-    const h = hits(mkState(stage, ang, py, true));
-    const goodCond = stage === 2 ? (h.sockTop === 1 && h.sockMid === 2 && h.sockBot === 4) : h.crystal === 3;
-    if (goodCond) good.push(d);
+// --- the searched solutions land exactly ---
+{
+  const s = freshState(0); s.started = true;
+  s.mirrorAngles = [...SOLUTIONS.stage1];
+  check('stage1 solution: sockTop = white (7)', traceOf(s).receivers.sockTop === 7);
+}
+{
+  const r = traceOf(stage2State(SOLUTIONS.stage2.angles)).receivers;
+  check('stage2 solution: sockets = {1,2,4}',
+    r.sockTop === 1 && r.sockMid === 2 && r.sockBot === 4, JSON.stringify(r));
+}
+{
+  const r = traceOf(stage3State(SOLUTIONS.stage3A.angles)).receivers;
+  check('stage3A solution: crystal = yellow (3)', r.crystal === 3, `got ${r.crystal}`);
+}
+{
+  const r = traceOf(stage3State(SOLUTIONS.stage3B.angles)).receivers;
+  check('stage3B solution: crystal live = blue (4)', r.crystal === 4, `got ${r.crystal}`);
+}
+{
+  const r = traceOf(stage3State(SOLUTIONS.converge.angles)).receivers;
+  check('converge: crystal live = white (7)', r.crystal === 7, `got ${r.crystal}`);
+}
+
+// --- screenshot presets tell the truth ---
+{
+  const s = shotState('cover', 100000);
+  const t = traceOf(s);
+  check('cover preset: live blue (4), total white (7)',
+    t.receivers.crystal === 4 && crystalTotalMask(s, t) === 7);
+}
+{
+  const s = shotState('mix', 100000);
+  const t = traceOf(s);
+  check('mix preset: afterglow yellow, live crystal dark, total 3',
+    s.afterglow.mask === 3 && t.receivers.crystal === 0 && crystalTotalMask(s, t) === 3);
+}
+{
+  const s = shotState('split', 100000);
+  const r = traceOf(s).receivers;
+  check('split preset: sockets = {1,2,4}', r.sockTop === 1 && r.sockMid === 2 && r.sockBot === 4);
+}
+
+// --- tolerance windows a human can actually hit ---
+{
+  let lo = null, hi = null;
+  for (let a = 160; a <= 185; a += 0.25) {
+    const s = freshState(0); s.started = true;
+    s.mirrorAngles = [a, 0, 0, 0];
+    if (traceOf(s).receivers.sockTop === 7) { if (lo === null) lo = a; hi = a; }
   }
-  return good.length ? [good[0].toFixed(2), good[good.length - 1].toFixed(2)] : null;
+  check(`stage1 angle window width >= 2 degrees (${lo}..${hi})`, lo !== null && hi - lo >= 2);
 }
-console.log('stage2 tol B:', JSON.stringify(tol(2, SOLUTIONS.stage2.angles, 310, 1)), 'C:', JSON.stringify(tol(2, SOLUTIONS.stage2.angles, 310, 2)), 'D:', JSON.stringify(tol(2, SOLUTIONS.stage2.angles, 310, 3)));
-console.log('stage3A tol B:', JSON.stringify(tol(3, SOLUTIONS.stage3A.angles, 310, 1)), 'C:', JSON.stringify(tol(3, SOLUTIONS.stage3A.angles, 310, 2)));
-
-// --- error paths ---
-// E1: wrong colour to socket (stage2: send red geometry to mid socket) -> must not count as lit
-const sWrong = mkState(2, [0, 173.05, 173.05, 17], 310, true);
-const hw = hits(sWrong);
-ok(!(hw.sockTop === 1 && hw.sockMid === 2 && hw.sockBot === 4), `wrong-colour config not solved ${JSON.stringify(hw)}`);
-
-// E2: stage2 with prism not placed -> sockets dark
-const hNoPrism = hits(mkState(2, SOLUTIONS.stage2.angles, 310, false));
-ok(hNoPrism.sockMid !== 2 || hNoPrism.sockBot !== 4, `no-prism stage2 unsolved ${JSON.stringify(hNoPrism)}`);
-
-// E3: pure live white must NOT escape (imprint rule)
-const sLive = mkState(3, SOLUTIONS.converge.angles, 310, true);
-sLive.now = 5000;
-evaluateLocks(sLive, traceBeams(buildWorld(sLive)));
-ok(sLive.escaped === false, 'live white alone does not escape');
-
-// E4: imprint with no light on crystal -> rejected
-const sDark = mkState(3, [0, 140, 30, 100], 310, true);
-const r4 = imprintAfterglow(sDark, traceBeams(buildWorld(sDark)));
-ok(r4 === false && sDark.afterglow === null, 'imprint with dark crystal rejected');
-
-// E5: imprint yellow then live blue -> escape; also afterglow alone (no live) must not escape
-const sImp = mkState(3, SOLUTIONS.stage3A.angles, 310, true);
-const r5 = imprintAfterglow(sImp, traceBeams(buildWorld(sImp)));
-ok(r5 === true && sImp.afterglow.mask === 3, `imprint yellow mask=3 (got ${sImp.afterglow && sImp.afterglow.mask})`);
-ok(JSON.stringify(sImp.mirrorAngles) === JSON.stringify([0, 140, 30, 100]), 'mirrors reset to STAGE3_START after imprint');
-sImp.now = 6000;
-evaluateLocks(sImp, traceBeams(buildWorld(sImp)));
-ok(sImp.escaped === false, 'afterglow alone (mirrors reset, no live blue) does not escape');
-sImp.mirrorAngles = [...SOLUTIONS.stage3B.angles];
-evaluateLocks(sImp, traceBeams(buildWorld(sImp)));
-ok(sImp.escaped === true, 'afterglow yellow + live blue -> escaped');
-
-// E6: re-imprint overwrites (imprint white-path then check mask update)
-const sRe = mkState(3, SOLUTIONS.stage3A.angles, 310, true);
-imprintAfterglow(sRe, traceBeams(buildWorld(sRe)));
-sRe.mirrorAngles = [...SOLUTIONS.converge.angles];
-const r6 = imprintAfterglow(sRe, traceBeams(buildWorld(sRe)));
-ok(r6 === true && sRe.afterglow.mask === 7 && sRe.imprints === 2, `re-imprint overwrites mask=7 imprints=2 (got ${sRe.afterglow.mask}/${sRe.imprints})`);
-
-// E7: clear imprint then live white -> still no escape
-handleClick(sRe, { kind: 'clearImprint' }, traceBeams(buildWorld(sRe)));
-ok(sRe.afterglow === null, 'clearImprint clears afterglow');
-sRe.mirrorAngles = [...SOLUTIONS.converge.angles];
-sRe.now = 7000;
-evaluateLocks(sRe, traceBeams(buildWorld(sRe)));
-ok(sRe.escaped === false, 'after clear, live white still does not escape');
-
-// E8: imprint dial without lens -> rejected with message
-const sNoLens = mkState(3, SOLUTIONS.stage3A.angles, 310, true, { hasLens: false });
-handleClick(sNoLens, { kind: 'imprint' }, traceBeams(buildWorld(sNoLens)));
-ok(sNoLens.afterglow === null && /Lens/.test(sNoLens.message), 'imprint without lens rejected');
-
-// E9: stage advance timing: solveAt requires 650ms hold; breaking beam cancels
-const sHold = mkState(1, SOLUTIONS.stage1, 356, false);
-sHold.now = 10000;
-evaluateLocks(sHold, traceBeams(buildWorld(sHold)));
-ok(sHold.solveAt === 10650, `solveAt armed +650 (got ${sHold.solveAt})`);
-sHold.mirrorAngles = [65, 150, 40, 120]; sHold.now = 10300;
-evaluateLocks(sHold, traceBeams(buildWorld(sHold)));
-ok(sHold.solveAt === 0 && sHold.stage === 1, 'breaking beam cancels pending advance');
-sHold.mirrorAngles = [...SOLUTIONS.stage1]; sHold.now = 11000;
-evaluateLocks(sHold, traceBeams(buildWorld(sHold)));
-sHold.now = 11700;
-evaluateLocks(sHold, traceBeams(buildWorld(sHold)));
-ok(sHold.stage === 2, 'held solution advances to stage 2');
-
-// E10: resetStage restores starts; prismY bounds clamp handled in main (logic check here)
-const sReset = mkState(2, [0, 10, 20, 30], 400, true);
-resetStage(sReset);
-ok(JSON.stringify(sReset.mirrorAngles) === JSON.stringify([0, 150, 40, 120]) && sReset.prismY === 356, 'resetStage stage2 restores start');
-
-// E11: post-escape evaluateLocks does not re-trigger / crash
-const sEsc = mkState(3, SOLUTIONS.converge.angles, 310, true);
-sImp.escaped = true; sImp.escapeAt = 8000;
-evaluateLocks(sImp, traceBeams(buildWorld(sImp)));
-ok(sImp.escaped === true, 'post-escape evaluate stable');
-
-// E12: snapshot only counts beams ending at crystal
-const snap = snapshotCrystalBeams(traceBeams(buildWorld(mkState(3, SOLUTIONS.stage3A.angles, 310, true))));
-ok(snap.mask === 3 && snap.beams.length >= 2, `snapshot beams=${snap.beams.length} mask=${snap.mask}`);
-
-// E13: crystalTotalMask = afterglow OR live
-const sTot = mkState(3, SOLUTIONS.stage3B.angles, 310, true, { afterglow: { beams: [], mask: 3 } });
-ok(crystalTotalMask(sTot, traceBeams(buildWorld(sTot))) === 7, 'crystalTotalMask 3|4=7');
-
-// E14: determinism — same state traced twice identical
-const sDet = mkState(3, SOLUTIONS.converge.angles, 310, true);
-const t1 = JSON.stringify(traceBeams(buildWorld(sDet)));
-const t2 = JSON.stringify(traceBeams(buildWorld(sDet)));
-ok(t1 === t2, 'traceBeams deterministic');
-
-// E15: fuzz logic-level — random states never throw, hits always valid masks
-let fuzzBad = 0;
-for (let i = 0; i < 3000; i++) {
-  const stage = 1 + Math.floor(Math.random() * 3);
-  const ang = [0, 1, 2, 3].map(() => Math.random() * 360 - 90);
-  const py = 150 + Math.random() * 420;
-  try {
-    const h = hits(mkState(stage, ang, py, Math.random() > 0.3));
-    for (const v of Object.values(h)) if (!Number.isInteger(v) || v < 0 || v > 7) fuzzBad++;
-    const tr = traceBeams(buildWorld(mkState(stage, ang, py, true)));
-    for (const b of tr.beams) for (const p of b.points) if (!isFinite(p[0]) || !isFinite(p[1])) fuzzBad++;
-  } catch (e) { fuzzBad++; }
+{
+  const base = SOLUTIONS.stage2.angles;
+  let ok = true;
+  for (const i of [1, 2, 3]) {
+    for (const d of [-0.5, 0.5]) {
+      const a = [...base]; a[i] += d;
+      const r = traceOf(stage2State(a)).receivers;
+      if (!(r.sockTop === 1 && r.sockMid === 2 && r.sockBot === 4)) ok = false;
+    }
+  }
+  check('stage2 solution survives +-0.5 degree nudges on B, C, D', ok);
 }
-ok(fuzzBad === 0, `3000-state logic fuzz clean (bad=${fuzzBad})`);
 
-console.log(`\nAUDIT-VERIFY: ${pass} pass, ${fail} fail`);
-process.exitCode = fail ? 1 : 0;
+// --- wrong light is refused ---
+{
+  const a = [...SOLUTIONS.stage2.angles];
+  [a[1], a[2]] = [a[2], a[1]];
+  const r = traceOf(stage2State(a)).receivers;
+  check('swapped B/C angles do not solve stage 2',
+    !(r.sockTop === 1 && r.sockMid === 2 && r.sockBot === 4));
+}
+{
+  const r = traceOf(stage2State(SOLUTIONS.stage2.angles, 310, false)).receivers;
+  check('no prism placed: stage 2 cannot solve',
+    !(r.sockTop === 1 && r.sockMid === 2 && r.sockBot === 4));
+}
+{
+  const r = traceOf(stage2State(STAGE2_START)).receivers;
+  check('stage2 start angles are not a solution',
+    !(r.sockTop === 1 && r.sockMid === 2 && r.sockBot === 4));
+}
+{
+  const s = freshState(0); s.started = true;
+  s.mirrorAngles = [...STAGE1_START];
+  check('stage1 start angle does not solve', traceOf(s).receivers.sockTop !== 7);
+}
+
+// --- the imprint rule ---
+{
+  const s = stage3State(SOLUTIONS.converge.angles);
+  for (let t = 0; t <= 2000; t += 100) update(s, traceOf(s), t);
+  check('live white alone never escapes', !s.escaped);
+}
+{
+  const s = stage3State(STAGE2_START);
+  check('imprint on a dark crystal is refused', imprint(s, traceOf(s)) === false && !s.afterglow);
+}
+{
+  const s = stage3State(SOLUTIONS.stage3A.angles);
+  s.hasLens = false;
+  check('imprint without the lens is refused', imprint(s, traceOf(s)) === false);
+}
+{
+  const s = stage3State(SOLUTIONS.stage3A.angles);
+  const ok = imprint(s, traceOf(s));
+  check('imprint stores yellow (3) and resets the dials',
+    ok && s.afterglow.mask === 3 && s.mirrorAngles[1] === STAGE2_START[1]);
+  s.mirrorAngles = [...SOLUTIONS.stage3B.angles];
+  for (let t = 0; t <= 2000; t += 100) update(s, traceOf(s), t);
+  check('afterglow yellow + live blue escapes', s.escaped === true);
+}
+{
+  const s = stage3State(SOLUTIONS.stage3A.angles);
+  imprint(s, traceOf(s));
+  // Re-aim so only red reaches the crystal, imprint again: overwrite.
+  s.mirrorAngles = [0, SOLUTIONS.stage3A.angles[1], 40, 17];
+  const live = traceOf(s).receivers.crystal;
+  const ok = imprint(s, traceOf(s));
+  check('a second imprint overwrites the first',
+    ok && s.afterglow.mask === live && s.imprints === 2, `live=${live}`);
+}
+{
+  const s = stage3State(SOLUTIONS.stage3A.angles);
+  imprint(s, traceOf(s));
+  clearImprint(s);
+  s.mirrorAngles = [...SOLUTIONS.converge.angles];
+  for (let t = 0; t <= 2000; t += 100) update(s, traceOf(s), t);
+  check('after clearing, live white still cannot escape', !s.escaped);
+}
+{
+  const s = stage3State(SOLUTIONS.stage3A.angles);
+  const beams = snapshotCrystalBeams(traceOf(s));
+  check('snapshot keeps only crystal beams (red + green = 2)',
+    beams.length === 2 && beams.every((b) => (b.mask & 3) !== 0));
+}
+
+// --- hold-to-solve timing ---
+{
+  const s = freshState(0); s.started = true;
+  s.mirrorAngles = [...SOLUTIONS.stage1];
+  update(s, traceOf(s), 0);
+  update(s, traceOf(s), 300);
+  s.mirrorAngles = [...STAGE1_START]; // break the light mid-hold
+  update(s, traceOf(s), 400);
+  s.mirrorAngles = [...SOLUTIONS.stage1];
+  update(s, traceOf(s), 500);
+  check('breaking the beam cancels the hold', s.stage === 1);
+  update(s, traceOf(s), 1200);
+  check('a full 650ms hold opens lock 1', s.stage === 2);
+}
+
+// --- engine primitives ---
+{
+  const fan = dispersePrism(1, 0).map((c) => Math.atan2(c.dy, c.dx) * 180 / Math.PI);
+  check('prism fan leaves at +4/+16/+28 degrees',
+    Math.abs(fan[0] - 4) < 0.01 && Math.abs(fan[1] - 16) < 0.01 && Math.abs(fan[2] - 28) < 0.01,
+    fan.join(','));
+}
+{
+  const [dx, dy] = reflect(1, 0, 172.75);
+  const ang = Math.atan2(dy, dx) * 180 / Math.PI;
+  check('reflect(1,0,172.75) = -14.5 degrees', Math.abs(ang + 14.5) < 0.01, `${ang}`);
+}
+check('mixColourChannels([3,4]) = 7', mixColourChannels([3, 4]) === 7);
+
+// --- fuzz + determinism ---
+{
+  let seed = 123456789;
+  const rnd = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
+  let ok = true;
+  for (let i = 0; i < 3000; i++) {
+    const s = freshState(0);
+    s.started = true;
+    s.stage = 1 + Math.floor(rnd() * 3);
+    s.mirrorAngles = [0, 1, 2, 3].map(() => rnd() * 180);
+    s.prismPlaced = rnd() > 0.3;
+    s.prismY = 196 + rnd() * 320;
+    const t = traceOf(s);
+    for (const v of Object.values(t.receivers)) {
+      if (!Number.isInteger(v) || v < 0 || v > 7) ok = false;
+    }
+    for (const b of t.beams) {
+      for (const [px, py] of b.points) if (!Number.isFinite(px) || !Number.isFinite(py)) ok = false;
+    }
+  }
+  check('3000 random states trace cleanly', ok);
+}
+{
+  const s = stage3State(SOLUTIONS.converge.angles);
+  const a = JSON.stringify(traceOf(s));
+  const b = JSON.stringify(traceOf(s));
+  check('traceBeams is deterministic (double run identical)', a === b);
+}
+
+console.log(`\n${pass} passed, ${fail} failed`);
+process.exit(fail === 0 ? 0 : 1);

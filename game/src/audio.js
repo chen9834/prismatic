@@ -1,56 +1,63 @@
-// audio.js — procedural WebAudio for PRISMATIC: no audio files, all synthesized.
-// Colour hums rise in pitch per socket, locks chime, the imprint dial clicks,
-// and the door rumbles open under a white-light swell.
+// audio.js — PRISMATIC's sound, all synthesized with WebAudio.
+//
+// No audio files: every cue is a few oscillators. The context is created
+// on the player's first pointer press (browsers refuse audio before a
+// gesture), and every cue is a safe no-op until then.
 
 let ctx = null;
-let master = null;
 
 export function initAudio() {
-  if (ctx) { if (ctx.state === 'suspended') ctx.resume(); return; }
+  if (ctx) {
+    if (ctx.state === 'suspended') ctx.resume();
+    return;
+  }
   const AC = window.AudioContext || window.webkitAudioContext;
   if (!AC) return;
   ctx = new AC();
-  master = ctx.createGain();
-  master.gain.value = 0.5;
-  master.connect(ctx.destination);
 }
 
-function tone(freq, dur, type = 'sine', gain = 0.18, slideTo = null, delay = 0) {
+function tone(freq, startIn, dur, type = 'sine', gain = 0.08) {
   if (!ctx) return;
-  const t0 = ctx.currentTime + delay;
+  const t0 = ctx.currentTime + startIn;
   const osc = ctx.createOscillator();
-  const g = ctx.createGain();
+  const amp = ctx.createGain();
   osc.type = type;
   osc.frequency.setValueAtTime(freq, t0);
-  if (slideTo) osc.frequency.exponentialRampToValueAtTime(slideTo, t0 + dur);
-  g.gain.setValueAtTime(0, t0);
-  g.gain.linearRampToValueAtTime(gain, t0 + 0.015);
-  g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
-  osc.connect(g); g.connect(master);
-  osc.start(t0); osc.stop(t0 + dur + 0.05);
+  amp.gain.setValueAtTime(0, t0);
+  amp.gain.linearRampToValueAtTime(gain, t0 + 0.012);
+  amp.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+  osc.connect(amp).connect(ctx.destination);
+  osc.start(t0);
+  osc.stop(t0 + dur + 0.05);
 }
 
-export function sfxClick() { tone(660, 0.06, 'triangle', 0.12); }
-export function sfxPickup() { tone(520, 0.12, 'sine', 0.16, 880); }
-export function sfxPlace() { tone(392, 0.14, 'triangle', 0.16, 523); }
+// game.js pushes cue names onto state.events; main.js drains them here.
+export function playEvent(name) {
+  if (!ctx) return;
+  if (name === 'lock') {
+    tone(660, 0, 0.18, 'triangle', 0.09);
+    tone(990, 0.09, 0.26, 'triangle', 0.09);
+  } else if (name === 'imprint') {
+    tone(523, 0, 0.3, 'sine', 0.07);
+    tone(784, 0.06, 0.34, 'sine', 0.06);
+    tone(1046, 0.12, 0.4, 'sine', 0.05);
+  } else if (name === 'escape') {
+    [523, 659, 784, 1046].forEach((f, i) => tone(f, i * 0.09, 0.5, 'triangle', 0.08));
+  } else if (name === 'take') {
+    tone(440, 0, 0.09, 'square', 0.03);
+  }
+}
+
+// Named cues the tutorial build calls directly; each maps onto the
+// synthesized tones above so the room sounds the same in both builds.
+export function sfxClick() { tone(660, 0, 0.06, 'triangle', 0.05); }
+export function sfxPickup() { playEvent('take'); }
+export function sfxPlace() { tone(392, 0, 0.14, 'triangle', 0.06); }
 export function sfxSocket(colourBit) {
-  const f = colourBit === 1 ? 523 : colourBit === 2 ? 659 : colourBit === 4 ? 784 : 440;
-  tone(f, 0.35, 'sine', 0.2);
-  tone(f * 2, 0.2, 'sine', 0.06);
+  const base = colourBit === 1 ? 587 : colourBit === 2 ? 740 : colourBit === 4 ? 880 : 1046;
+  tone(base, 0, 0.16, 'sine', 0.07);
 }
-export function sfxWrong() { tone(160, 0.16, 'sawtooth', 0.07, 120); }
-export function sfxLockOpen() {
-  tone(392, 0.18, 'triangle', 0.18);
-  tone(523, 0.18, 'triangle', 0.18, null, 0.09);
-  tone(659, 0.3, 'triangle', 0.2, null, 0.18);
-}
-export function sfxImprint() {
-  tone(880, 0.4, 'sine', 0.16, 440);
-  tone(1320, 0.3, 'sine', 0.08, 660, 0.05);
-}
-export function sfxEscape() {
-  tone(262, 0.9, 'triangle', 0.16, 523);
-  tone(392, 0.9, 'sine', 0.14, 784, 0.1);
-  tone(523, 1.2, 'sine', 0.16, 1046, 0.2);
-  tone(1046, 1.4, 'sine', 0.08, 1568, 0.35);
-}
+export function sfxWrong() { tone(160, 0, 0.16, 'sawtooth', 0.035); }
+export function sfxLockOpen() { playEvent('lock'); }
+export function sfxImprint() { playEvent('imprint'); }
+export function sfxEscape() { playEvent('escape'); }

@@ -1,7 +1,11 @@
-// room.js — PRISMATIC room layout and artwork.
-// One dark room, drawn flat and geometric so screenshots stay crisp:
-// a brass lamp on the left, a stained-glass sun clue, dial mirrors on stands,
-// a prism rail, three wall sockets, a bookcase, and the crystal door.
+// room.js — PRISMATIC's one room: its layout numbers and its artwork.
+//
+// The whole game is a single 1280x720 frame: a brass lamp on the left, a
+// stained-glass sun clue, a prism rail, four dial-mirror stands, three wall
+// sockets, a bookcase shelf the first beam must bend around, a drawer, a
+// cabinet, an imprint dial, a crystal and the door it opens. Everything is
+// drawn flat and geometric — saturated beams on a dark room stay legible
+// at thumbnail size and compress cleanly into screenshots.
 
 export const W = 1280, H = 720;
 
@@ -12,10 +16,10 @@ export const LAYOUT = {
     { x: 772, y: 120, w: 58, h: 70, kind: 'shelf' },
   ],
   mirrorStands: [
-    { x: 430, y: 356, half: 38 },   // stand A (stage 1 only)
-    { x: 660, y: 326, half: 44 },   // stand B (stage 2+, routes red)
-    { x: 660, y: 378, half: 44 },   // stand C (stage 2+, routes green)
-    { x: 830, y: 520, half: 44 },   // stand D (stage 2+, routes blue)
+    { x: 430, y: 356, half: 38 },  // A: stage 1's single dial mirror
+    { x: 660, y: 326, half: 44 },  // B: routes red from stage 2 on
+    { x: 660, y: 378, half: 44 },  // C: routes green
+    { x: 830, y: 520, half: 44 },  // D: routes blue
   ],
   prismRail: { x: 430, yMin: 196, yMax: 516, r: 17 },
   sockets: [
@@ -31,6 +35,10 @@ export const LAYOUT = {
   imprintDial: { x: 1052, y: 560, r: 34 },
 };
 
+// Build the tracer's world from the game state. Stage gates which mirrors
+// and receivers are live: stage 1 is mirror A into the top socket alone;
+// stage 2 swaps in stands B/C/D and all three sockets; stage 3 seals the
+// sockets and wakes the crystal.
 export function buildWorld(state) {
   const mirrors = LAYOUT.mirrorStands.map((s, i) => ({
     x: s.x, y: s.y, half: s.half,
@@ -41,11 +49,15 @@ export function buildWorld(state) {
     id: s.id, x: s.x, y: s.y, r: s.r,
     active: state.stage === 1 ? i === 0 : state.stage === 2,
   }));
-  receivers.push({ id: 'crystal', x: LAYOUT.crystal.x, y: LAYOUT.crystal.y, r: LAYOUT.crystal.r, active: state.stage >= 3 });
+  receivers.push({
+    id: 'crystal', x: LAYOUT.crystal.x, y: LAYOUT.crystal.y, r: LAYOUT.crystal.r,
+    active: state.stage >= 3,
+  });
   return {
     bounds: LAYOUT.bounds,
-    // The lamp carriage slides with the prism rail: once the prism is placed,
-    // the beam height follows it, so prism position is a real degree of freedom.
+    // The lamp rides a carriage tied to the prism rail: once the prism is
+    // placed, the beam leaves at the prism's height, so sliding the prism
+    // is a real degree of freedom and not decoration.
     source: { ...LAYOUT.source, y: state.prismPlaced ? state.prismY : LAYOUT.source.y },
     mirrors,
     prism: { x: LAYOUT.prismRail.x, y: state.prismY, r: LAYOUT.prismRail.r, placed: state.prismPlaced },
@@ -54,221 +66,243 @@ export function buildWorld(state) {
   };
 }
 
-// ---------- drawing ----------
+// ---------- artwork ----------
+
+function label(ctx, text, x, y, colour = '#8fa3c8', size = 12) {
+  ctx.fillStyle = colour;
+  ctx.font = `${size}px system-ui, sans-serif`;
+  ctx.textAlign = 'center';
+  ctx.fillText(text, x, y);
+}
 
 export function drawRoom(ctx, state, t) {
   const b = LAYOUT.bounds;
-  // walls and floor
-  ctx.fillStyle = '#101623';
-  ctx.fillRect(0, 0, W, H);
-  ctx.fillStyle = '#182136';
-  ctx.fillRect(b.x, b.y, b.w, b.h);
-  ctx.fillStyle = '#131c2e';
-  ctx.fillRect(b.x, b.y + b.h - 96, b.w, 96);
-  ctx.strokeStyle = 'rgba(120,150,210,0.10)';
-  ctx.lineWidth = 1;
-  for (let x = b.x + 80; x < b.x + b.w; x += 80) {
-    ctx.beginPath(); ctx.moveTo(x, b.y + b.h - 96); ctx.lineTo(x - 26, b.y + b.h); ctx.stroke();
-  }
-  ctx.strokeStyle = '#2c3a58';
-  ctx.lineWidth = 3;
-  ctx.strokeRect(b.x, b.y, b.w, b.h);
-  // wall panels
-  ctx.strokeStyle = 'rgba(120,150,210,0.14)';
-  ctx.lineWidth = 2;
-  for (const px of [380, 620, 900]) ctx.strokeRect(px, b.y + 18, 190, 150);
 
-  drawPainting(ctx, state);
-  drawBookcase(ctx);
+  // Walls and floor: deep blue room, lighter floor band along the bottom.
+  ctx.fillStyle = '#10182e';
+  ctx.fillRect(b.x, b.y, b.w, b.h);
+  ctx.fillStyle = '#182544';
+  ctx.fillRect(b.x, b.y + b.h - 46, b.w, 46);
+  ctx.strokeStyle = '#2c3d66';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(b.x, b.y, b.w, b.h);
+  ctx.beginPath();
+  ctx.moveTo(b.x, b.y + b.h - 46);
+  ctx.lineTo(b.x + b.w, b.y + b.h - 46);
+  ctx.stroke();
+
+  drawPainting(ctx);
+  drawShelf(ctx);
   drawDrawerCabinet(ctx, state);
   drawDoor(ctx, state, t);
-  drawLamp(ctx, t, state);
+  drawLamp(ctx, state, t);
   drawRail(ctx, state);
 }
 
-function drawPainting(ctx, state) {
+// The plain-sight clue: a stained-glass sun over a rainbow arc, with the
+// mixing rule written under it — red + green makes the yellow sun, and all
+// three colours together make white.
+function drawPainting(ctx) {
   const p = LAYOUT.painting;
-  ctx.fillStyle = '#3a2c18';
-  ctx.fillRect(p.x - 8, p.y - 8, p.w + 16, p.h + 16);
-  ctx.fillStyle = '#1b2a4a';
+  ctx.fillStyle = '#0c1226';
   ctx.fillRect(p.x, p.y, p.w, p.h);
-  // stained-glass sun: the plain-sight clue. Yellow sun (red+green) over a rainbow arc.
-  const cx = p.x + p.w / 2, cy = p.y + 58;
-  const glow = state.stage >= 3 ? 0.25 + 0.1 * Math.sin(state.now / 300) : 0.12;
-  ctx.fillStyle = `rgba(255,214,10,${glow})`;
-  ctx.beginPath(); ctx.arc(cx, cy, 44, 0, 7); ctx.fill();
-  ctx.fillStyle = '#ffd60a';
-  ctx.beginPath(); ctx.arc(cx, cy, 26, 0, 7); ctx.fill();
-  ctx.strokeStyle = '#ffd60a'; ctx.lineWidth = 4;
-  for (let i = 0; i < 8; i++) {
-    const a = i * Math.PI / 4;
+  ctx.strokeStyle = '#c9a24d';
+  ctx.lineWidth = 3;
+  ctx.strokeRect(p.x, p.y, p.w, p.h);
+
+  const cx = p.x + p.w / 2, cy = p.y + 52;
+  // Rainbow arc behind the sun.
+  const arcCols = ['#ff4438', '#ffb02e', '#ffd60a', '#3fe06a', '#3f8cff'];
+  arcCols.forEach((c, i) => {
+    ctx.strokeStyle = c;
+    ctx.lineWidth = 5;
     ctx.beginPath();
-    ctx.moveTo(cx + Math.cos(a) * 32, cy + Math.sin(a) * 32);
-    ctx.lineTo(cx + Math.cos(a) * 42, cy + Math.sin(a) * 42);
+    ctx.arc(cx, cy + 26, 62 - i * 6, Math.PI, 0);
+    ctx.stroke();
+  });
+  // The sun itself is yellow: red + green, as the caption says.
+  ctx.fillStyle = '#ffd60a';
+  ctx.beginPath(); ctx.arc(cx, cy, 20, 0, 7); ctx.fill();
+  ctx.strokeStyle = '#ffd60a';
+  ctx.lineWidth = 3;
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * Math.PI * 2;
+    ctx.beginPath();
+    ctx.moveTo(cx + Math.cos(a) * 25, cy + Math.sin(a) * 25);
+    ctx.lineTo(cx + Math.cos(a) * 33, cy + Math.sin(a) * 33);
     ctx.stroke();
   }
-  const arcCols = ['#ff4438', '#ffd60a', '#3fe06a', '#3f8cff'];
-  arcCols.forEach((c, i) => {
-    ctx.strokeStyle = c; ctx.lineWidth = 6;
-    ctx.beginPath(); ctx.arc(cx, p.y + p.h - 6, 74 - i * 9, Math.PI, 2 * Math.PI); ctx.stroke();
-  });
-  ctx.fillStyle = '#cfe0ff';
-  ctx.font = '600 13px system-ui, sans-serif';
-  ctx.textAlign = 'center';
-  ctx.fillText('sun = red + green · all colours = white', cx, p.y + p.h - 12);
+  label(ctx, 'sun = red + green · all colours = white', cx, p.y + p.h - 12, '#d8c98a', 10);
 }
 
-function drawBookcase(ctx) {
+// The bookcase shelf the first white beam has to bend around.
+function drawShelf(ctx) {
   for (const ob of LAYOUT.obstacles) {
-    ctx.fillStyle = '#2a1f14';
+    ctx.fillStyle = '#3a2a1c';
     ctx.fillRect(ob.x, ob.y, ob.w, ob.h);
-    ctx.strokeStyle = '#4a3820'; ctx.lineWidth = 3;
+    ctx.strokeStyle = '#6b4e2e';
+    ctx.lineWidth = 2;
     ctx.strokeRect(ob.x, ob.y, ob.w, ob.h);
-    const cols = ['#7a3b2e', '#2e5a7a', '#3f7a4a', '#7a6a2e', '#5a2e7a'];
-    const rows = Math.floor(ob.h / 44);
-    for (let r = 0; r < rows; r++) {
-      for (let i = 0; i < 4; i++) {
-        ctx.fillStyle = cols[(r * 4 + i) % cols.length];
-        ctx.fillRect(ob.x + 7 + i * 12, ob.y + 8 + r * 44, 9, 32);
-      }
-      ctx.fillStyle = '#4a3820';
-      ctx.fillRect(ob.x + 3, ob.y + 42 + r * 44, ob.w - 6, 3);
-    }
+    const spines = ['#7a3b2e', '#2e5a7a', '#4d7a2e', '#7a6a2e', '#5a2e7a'];
+    spines.forEach((c, i) => {
+      ctx.fillStyle = c;
+      ctx.fillRect(ob.x + 5 + i * 10, ob.y + 8, 8, ob.h - 26);
+    });
+    ctx.fillStyle = '#6b4e2e';
+    ctx.fillRect(ob.x + 3, ob.y + ob.h - 14, ob.w - 6, 4);
+    label(ctx, 'shelf', ob.x + ob.w / 2, ob.y - 6);
   }
 }
 
 function drawDrawerCabinet(ctx, state) {
   const d = LAYOUT.drawer, c = LAYOUT.cabinet;
+
+  // Drawer: shut until lock 1 opens it; then a dark cavity shows and the
+  // prism waits inside until the player takes it.
   ctx.fillStyle = '#241a10';
   ctx.fillRect(d.x, d.y, d.w, d.h);
-  ctx.fillRect(c.x, c.y, c.w, c.h);
-  ctx.strokeStyle = '#54402a'; ctx.lineWidth = 3;
+  ctx.strokeStyle = '#6b4e2e';
+  ctx.lineWidth = 2;
   ctx.strokeRect(d.x, d.y, d.w, d.h);
-  ctx.strokeRect(c.x, c.y, c.w, c.h);
-  // drawer face: slides open when lock 1 is solved, dark interior gap on top
-  // so the opened state reads at thumbnail size
-  const open1 = state.stage >= 2 ? 1 : 0;
-  if (open1) {
-    ctx.fillStyle = '#0c1220';
-    ctx.fillRect(d.x + 10, d.y + 8, d.w - 20, 22);
-    ctx.strokeStyle = '#6a5232'; ctx.lineWidth = 2;
-    ctx.strokeRect(d.x + 10, d.y + 8, d.w - 20, 22);
-  }
-  ctx.fillStyle = '#31241a';
-  ctx.fillRect(d.x + 10, d.y + 12 + open1 * 26, d.w - 20, 30);
-  ctx.fillStyle = '#c9a86a';
-  ctx.beginPath(); ctx.arc(d.x + d.w / 2, d.y + 27 + open1 * 26, 5, 0, 7); ctx.fill();
-  if (state.stage >= 2 && !state.hasPrism) drawPrismShape(ctx, d.x + d.w / 2, d.y + 24, 15, state.now);
-  // cabinet: opens when lock 2 is solved, holds the Imprint Lens
-  if (state.stage >= 3) {
-    // ajar doors: dark interior with two side panels, lens glow while unclaimed
-    ctx.fillStyle = '#0c1220';
-    ctx.fillRect(c.x + 10, c.y + 12, c.w - 20, 60);
-    ctx.fillStyle = '#31241a';
-    ctx.fillRect(c.x + 10, c.y + 12, 16, 60);
-    ctx.fillRect(c.x + c.w - 26, c.y + 12, 16, 60);
-    ctx.strokeStyle = '#6a5232'; ctx.lineWidth = 2;
-    ctx.strokeRect(c.x + 10, c.y + 12, c.w - 20, 60);
+  if (state.stage >= 2) {
+    ctx.fillStyle = '#0a0d18';
+    ctx.fillRect(d.x + 8, d.y + 6, d.w - 16, 22);
+    ctx.fillStyle = '#4a3620';
+    ctx.fillRect(d.x + 8, d.y + 28, d.w - 16, d.h - 34);
+    if (!state.hasPrism) drawPrismIcon(ctx, d.x + d.w / 2, d.y + 17, 11, 1);
   } else {
-    ctx.fillStyle = '#31241a';
-    ctx.fillRect(c.x + 10, c.y + 12, c.w - 20, 60);
+    ctx.fillStyle = '#4a3620';
+    ctx.fillRect(d.x + 8, d.y + 8, d.w - 16, d.h - 16);
   }
-  if (state.stage >= 3 && !state.hasLens) {
-    ctx.strokeStyle = '#ffd60a'; ctx.lineWidth = 3;
-    ctx.beginPath(); ctx.arc(c.x + c.w / 2, c.y + 42, 14, 0, 7); ctx.stroke();
-    ctx.fillStyle = 'rgba(255,214,10,0.35)';
-    ctx.beginPath(); ctx.arc(c.x + c.w / 2, c.y + 42, 14, 0, 7); ctx.fill();
+  ctx.fillStyle = '#c9a24d';
+  ctx.beginPath(); ctx.arc(d.x + d.w / 2, d.y + d.h - 16, 4, 0, 7); ctx.fill();
+  label(ctx, 'drawer', d.x + d.w / 2, d.y + d.h + 16);
+
+  // Cabinet: opens at lock 2 with two ajar doors; the Imprint Lens glows
+  // inside until taken.
+  ctx.fillStyle = '#1c1409';
+  ctx.fillRect(c.x, c.y, c.w, c.h);
+  ctx.strokeStyle = '#6b4e2e';
+  ctx.strokeRect(c.x, c.y, c.w, c.h);
+  if (state.stage >= 3) {
+    ctx.fillStyle = '#0a0d18';
+    ctx.fillRect(c.x + 10, c.y + 8, c.w - 20, c.h - 16);
+    ctx.fillStyle = '#4a3620';
+    ctx.fillRect(c.x + 2, c.y + 4, 16, c.h - 8);
+    ctx.fillRect(c.x + c.w - 18, c.y + 4, 16, c.h - 8);
+    if (!state.hasLens) {
+      ctx.strokeStyle = '#ffe9a8';
+      ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.arc(c.x + c.w / 2, c.y + c.h / 2, 12, 0, 7); ctx.stroke();
+      ctx.fillStyle = 'rgba(255,233,168,0.35)';
+      ctx.beginPath(); ctx.arc(c.x + c.w / 2, c.y + c.h / 2, 9, 0, 7); ctx.fill();
+    }
+  } else {
+    ctx.fillStyle = '#4a3620';
+    ctx.fillRect(c.x + 8, c.y + 8, c.w / 2 - 12, c.h - 16);
+    ctx.fillRect(c.x + c.w / 2 + 4, c.y + 8, c.w / 2 - 12, c.h - 16);
   }
-  ctx.fillStyle = '#8fa3c8';
-  ctx.font = '600 12px system-ui, sans-serif';
-  ctx.textAlign = 'center';
-  ctx.fillText('drawer', d.x + d.w / 2, d.y + d.h + 16);
-  ctx.fillText('cabinet', c.x + c.w / 2, c.y + c.h + 16);
+  label(ctx, 'cabinet', c.x + c.w / 2, c.y + c.h + 16);
+}
+
+// A small glass triangle, used in the drawer, on the rail and in the HUD.
+export function drawPrismIcon(ctx, x, y, r, alpha) {
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.beginPath();
+  ctx.moveTo(x, y - r);
+  ctx.lineTo(x + r * 0.9, y + r * 0.75);
+  ctx.lineTo(x - r * 0.9, y + r * 0.75);
+  ctx.closePath();
+  ctx.fillStyle = 'rgba(190,225,255,0.5)';
+  ctx.fill();
+  ctx.strokeStyle = '#cfe9ff';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  ctx.restore();
 }
 
 function drawDoor(ctx, state, t) {
   const d = LAYOUT.door;
-  const open = state.doorOpen !== undefined ? state.doorOpen : state.escaped ? Math.min(1, (state.now - state.escapeAt) / 900) : 0;
-  ctx.fillStyle = '#0c1220';
+  const open = state.doorOpen !== undefined ? state.doorOpen
+    : state.escaped ? Math.min(1, (state.now - state.escapeAt) / 900) : 0;
+
+  // The doorway: darkness while shut, gold light spilling out as it opens.
+  ctx.fillStyle = open > 0 ? '#3d2c08' : '#0a0d18';
   ctx.fillRect(d.x, d.y, d.w, d.h);
   if (open > 0) {
-    const g = ctx.createLinearGradient(d.x, 0, d.x + d.w, 0);
-    g.addColorStop(0, 'rgba(255,243,207,0.95)');
-    g.addColorStop(1, 'rgba(255,214,10,0.55)');
-    ctx.fillStyle = g;
-    ctx.fillRect(d.x, d.y, d.w * open, d.h);
+    const grad = ctx.createLinearGradient(d.x, d.y, d.x + d.w, d.y);
+    grad.addColorStop(0, `rgba(255,214,90,${0.25 + 0.65 * open})`);
+    grad.addColorStop(1, `rgba(255,240,190,${0.55 + 0.45 * open})`);
+    ctx.fillStyle = grad;
+    ctx.fillRect(d.x, d.y, d.w * open + 6, d.h);
   }
-  ctx.fillStyle = '#3d2c1a';
-  ctx.fillRect(d.x + d.w * open, d.y, d.w * (1 - open), d.h);
-  ctx.strokeStyle = '#6a5232'; ctx.lineWidth = 3;
-  ctx.strokeRect(d.x, d.y, d.w, d.h);
-  // knob rides the remaining door slab; once fully open there is no slab
+  // The remaining slab slides right as the door opens; the knob rides it
+  // and disappears with it once the door is fully open.
   if (open < 0.98) {
-    ctx.fillStyle = '#c9a86a';
-    ctx.beginPath(); ctx.arc(d.x + 12 + d.w * open, d.y + d.h / 2, 5, 0, 7); ctx.fill();
+    const slabW = d.w * (1 - open);
+    ctx.fillStyle = '#2c3d66';
+    ctx.fillRect(d.x + d.w - slabW, d.y, slabW, d.h);
+    ctx.strokeStyle = '#54709f';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(d.x + d.w - slabW, d.y, slabW, d.h);
+    ctx.fillStyle = '#c9a24d';
+    ctx.beginPath(); ctx.arc(d.x + d.w - slabW + 9, d.y + d.h / 2, 4, 0, 7); ctx.fill();
   }
-  ctx.fillStyle = '#8fa3c8';
-  ctx.font = '700 13px system-ui, sans-serif';
-  ctx.textAlign = 'center';
-  ctx.fillText('EXIT', d.x + d.w / 2, d.y - 12);
+  ctx.strokeStyle = '#54709f';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(d.x, d.y, d.w, d.h);
+  // Dark backing so a parked beam crossing here cannot strike the word out.
+  ctx.fillStyle = 'rgba(12,18,38,0.85)';
+  ctx.fillRect(d.x + d.w / 2 - 22, d.y - 21, 44, 17);
+  label(ctx, 'EXIT', d.x + d.w / 2, d.y - 8, open > 0 ? '#ffd65a' : '#8fa3c8', 13);
 }
 
-function drawLamp(ctx, t, state) {
-  const s = { ...LAYOUT.source, y: state && state.prismPlaced ? state.prismY : LAYOUT.source.y };
-  // carriage rail on the left wall
-  ctx.strokeStyle = '#41557e'; ctx.lineWidth = 4;
-  ctx.beginPath(); ctx.moveTo(s.x - 19, 180); ctx.lineTo(s.x - 19, 532); ctx.stroke();
+function drawLamp(ctx, state, t) {
+  const s = { ...LAYOUT.source, y: state.prismPlaced ? state.prismY : LAYOUT.source.y };
+  // Soft radial glow so the lamp reads as the room's light source; a
+  // gradient has no hard disc edge to catch the eye.
   const lampR = 46 + 4 * Math.sin(t / 240);
-  const lg = ctx.createRadialGradient(s.x, s.y, 6, s.x, s.y, lampR);
-  lg.addColorStop(0, 'rgba(255,243,207,0.28)');
-  lg.addColorStop(1, 'rgba(255,243,207,0)');
-  ctx.fillStyle = lg;
+  const grad = ctx.createRadialGradient(s.x, s.y, 6, s.x, s.y, lampR);
+  grad.addColorStop(0, 'rgba(255,243,207,0.5)');
+  grad.addColorStop(1, 'rgba(255,243,207,0)');
+  ctx.fillStyle = grad;
   ctx.beginPath(); ctx.arc(s.x, s.y, lampR, 0, 7); ctx.fill();
-  ctx.fillStyle = '#8a6a34';
-  ctx.fillRect(s.x - 34, s.y - 26, 30, 52);
+
+  // Brass housing with a bright aperture the beam leaves from.
+  ctx.fillStyle = '#8a6a2f';
+  ctx.fillRect(s.x - 26, s.y - 16, 34, 32);
+  ctx.strokeStyle = '#c9a24d';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(s.x - 26, s.y - 16, 34, 32);
   ctx.fillStyle = '#fff3cf';
-  ctx.beginPath(); ctx.arc(s.x, s.y, 13, 0, 7); ctx.fill();
-  ctx.strokeStyle = '#c9a86a'; ctx.lineWidth = 3;
-  ctx.strokeRect(s.x - 34, s.y - 26, 30, 52);
-  ctx.fillStyle = '#8fa3c8';
-  ctx.font = '600 12px system-ui, sans-serif';
-  ctx.textAlign = 'center';
-  ctx.fillText('lamp', s.x - 16, s.y + 48);
+  ctx.beginPath(); ctx.arc(s.x + 6, s.y, 6, 0, 7); ctx.fill();
+  label(ctx, 'lamp', s.x - 16, s.y + 48);
 }
 
 function drawRail(ctx, state) {
   const r = LAYOUT.prismRail;
-  ctx.strokeStyle = '#41557e'; ctx.lineWidth = 5;
-  ctx.beginPath(); ctx.moveTo(r.x, r.yMin - 14); ctx.lineTo(r.x, r.yMax + 14); ctx.stroke();
-  ctx.fillStyle = '#41557e';
-  ctx.beginPath(); ctx.arc(r.x, r.yMin - 14, 6, 0, 7); ctx.fill();
-  ctx.beginPath(); ctx.arc(r.x, r.yMax + 14, 6, 0, 7); ctx.fill();
-  if (!state.prismPlaced && state.stage >= 2) {
-    ctx.strokeStyle = 'rgba(160,190,255,0.5)';
-    ctx.setLineDash([5, 5]); ctx.lineWidth = 2;
-    ctx.beginPath(); ctx.arc(r.x, state.prismY, r.r + 5, 0, 7); ctx.stroke();
-    ctx.setLineDash([]);
+  ctx.strokeStyle = '#54709f';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(r.x, r.yMin);
+  ctx.lineTo(r.x, r.yMax);
+  ctx.stroke();
+  ctx.fillStyle = '#54709f';
+  ctx.fillRect(r.x - 12, r.yMin - 4, 24, 5);
+  ctx.fillRect(r.x - 12, r.yMax, 24, 5);
+  label(ctx, 'prism rail', r.x, r.yMin - 12);
+  if (state.prismPlaced) {
+    drawPrismIcon(ctx, r.x, state.prismY, r.r, 1);
+  } else if (state.hasPrism) {
+    // A ghost prism marks where the rail wants the real one.
+    drawPrismIcon(ctx, r.x, state.prismY, r.r, 0.3 + 0.15 * Math.sin(state.now / 300));
+    label(ctx, 'place the prism', r.x, state.prismY + 36, '#cfe9ff');
   }
 }
 
+// The tutorial build's renderer asks for the prism by this name; it is
+// the same glass triangle, breathing gently with the room clock.
 export function drawPrismShape(ctx, x, y, r, now) {
-  ctx.save();
-  ctx.translate(x, y);
-  ctx.fillStyle = 'rgba(190,220,255,0.28)';
-  ctx.strokeStyle = '#bfe0ff'; ctx.lineWidth = 2.5;
-  ctx.beginPath();
-  ctx.moveTo(0, -r);
-  ctx.lineTo(r * 0.95, r * 0.75);
-  ctx.lineTo(-r * 0.95, r * 0.75);
-  ctx.closePath();
-  ctx.fill(); ctx.stroke();
-  const cols = ['#ff4438', '#ffd60a', '#3fe06a', '#3f8cff'];
-  cols.forEach((c, i) => {
-    ctx.strokeStyle = c; ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(-r * 0.4 + i * 3, r * 0.4);
-    ctx.lineTo(r * 0.55, r * 0.62 - i * 3);
-    ctx.stroke();
-  });
-  ctx.restore();
+  drawPrismIcon(ctx, x, y, r, 0.85 + 0.15 * Math.sin(now / 300));
 }
