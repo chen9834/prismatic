@@ -147,8 +147,10 @@ function drawMirrors(ctx, state) {
     ctx.beginPath(); ctx.arc(s.x, s.y, 4, 0, 7); ctx.fill();
 
     if (i === 1) {
-      // B's readout sits left of its dial: below it is C's face.
-      text(ctx, `${angle.toFixed(1)}°`, s.x - 34, s.y + 4, selected ? '#ffd65a' : '#9fb4dd', 12, 'right');
+      // B's readout sits below-left of its dial, in the clear band between
+      // the incoming red beam and the green fan: below the dial is C's
+      // face, and level with it the red beam crosses the text.
+      text(ctx, `${angle.toFixed(1)}°`, s.x - 36, s.y + 24, selected ? '#ffd65a' : '#9fb4dd', 12, 'right');
     } else {
       text(ctx, `${angle.toFixed(1)}°`, s.x, s.y + 42, selected ? '#ffd65a' : '#9fb4dd', 12);
     }

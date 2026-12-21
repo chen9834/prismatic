@@ -58,8 +58,9 @@ export function shotState(name, now) {
     s.hasLens = true;
     withYellowAfterglow(s);
     // Live red and green parked clear of the sealed sockets; live blue at
-    // 179 degrees passes just outside the crystal — one nudge short.
-    s.mirrorAngles = [0, 175.5, 10, 179];
+    // 179.5 degrees passes ~53px from the crystal's centre (its radius is
+    // 36) — visibly one nudge short, not touching.
+    s.mirrorAngles = [0, 175.5, 10, 179.5];
     s.selected = 3;
     s.message = 'Afterglow holds red + green. Blue is one nudge from the crystal.';
     return s;

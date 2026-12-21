@@ -252,6 +252,9 @@ function drawDoor(ctx, state, t) {
   ctx.strokeStyle = '#54709f';
   ctx.lineWidth = 2;
   ctx.strokeRect(d.x, d.y, d.w, d.h);
+  // Dark backing so a parked beam crossing here cannot strike the word out.
+  ctx.fillStyle = 'rgba(12,18,38,0.85)';
+  ctx.fillRect(d.x + d.w / 2 - 22, d.y - 21, 44, 17);
   label(ctx, 'EXIT', d.x + d.w / 2, d.y - 8, open > 0 ? '#ffd65a' : '#8fa3c8', 13);
 }
 
