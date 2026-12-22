@@ -302,7 +302,6 @@ export function drawPrism(ctx, state) {
 }
 
 export function drawHUD(ctx, state) {
-  // v3: HUD enlarged ~1.5-2x for 256px contact-sheet readability.
   ctx.fillStyle = 'rgba(10,15,24,0.92)';
   ctx.fillRect(0, 0, W, 84);
   ctx.fillStyle = '#fff3cf';
@@ -344,13 +343,9 @@ export function drawHUD(ctx, state) {
   }
   drawInventory(ctx, state);
   if (state.coverBanner) {
-    // v3 cover: one big sentence over the climax frame, nothing else to read.
-    ctx.fillStyle = 'rgba(6,9,16,0.78)';
-    ctx.fillRect(150, 96, 980, 118);
-    ctx.fillStyle = '#fff3cf';
-    ctx.font = '800 88px system-ui, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillText('Remember the light', W / 2, 182);
+    ctx.fillStyle = 'rgba(6,9,16,0.78)'; ctx.fillRect(150, 96, 980, 118);
+    ctx.fillStyle = '#fff3cf'; ctx.font = '800 88px system-ui, sans-serif';
+    ctx.textAlign = 'center'; ctx.fillText('Remember the light', W / 2, 182);
   }
 }
 
@@ -380,7 +375,6 @@ function drawInventory(ctx, state) {
   button(ctx, W - 254, y + 16, 112, 48, 'Reset (R)');
   button(ctx, W - 128, y + 16, 102, 48, 'Restart');
   if (state.stage >= 3 && state.afterglow) {
-    // big remembered-colour pips in the bar (no small text needed)
     [1, 2, 4].forEach((bit, i) => {
       const px = 356 + i * 44, py = y + 42;
       if (state.afterglow.mask & bit) {
