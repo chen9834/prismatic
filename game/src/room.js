@@ -90,6 +90,18 @@ export function drawRoom(ctx, state, t) {
   ctx.moveTo(b.x, b.y + b.h - 46);
   ctx.lineTo(b.x + b.w, b.y + b.h - 46);
   ctx.stroke();
+  // Faint wall panels and floorboards: the room reads as a room, not a void,
+  // while staying quiet enough that the beams own the frame.
+  ctx.strokeStyle = 'rgba(84,112,159,0.32)';
+  ctx.lineWidth = 2;
+  for (const px of [360, 600, 840]) ctx.strokeRect(px, 108, 210, 150);
+  ctx.strokeStyle = 'rgba(84,112,159,0.28)';
+  ctx.beginPath();
+  for (let fx = b.x + 60; fx < b.x + b.w; fx += 90) {
+    ctx.moveTo(fx, b.y + b.h - 46);
+    ctx.lineTo(fx - 18, b.y + b.h);
+  }
+  ctx.stroke();
 
   drawPainting(ctx, state);
   drawShelf(ctx);
@@ -133,6 +145,12 @@ function drawPainting(ctx, state) {
     ctx.stroke();
   }
   if (!state.frozen) label(ctx, 'sun = red + green · all colours = white', cx, p.y + p.h - 12, '#d8c98a', 10);
+  if (state.coverBanner) {
+    ctx.fillStyle = '#ffd60a';
+    ctx.font = '800 26px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('red + green = yellow', cx, p.y + p.h + 32);
+  }
 }
 
 // The bookcase shelf the first white beam has to bend around.

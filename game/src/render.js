@@ -317,13 +317,19 @@ export function drawHUD(ctx, state) {
   const secs = Math.max(0, Math.floor(((state.escaped ? state.escapeAt : state.now) - state.startAt) / 1000));
   ctx.fillStyle = '#cfe0ff'; ctx.font = '700 26px system-ui, sans-serif'; ctx.textAlign = 'right';
   ctx.fillText(`${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}`, W - 26, 44);
-  ctx.textAlign = 'left'; ctx.font = '700 19px system-ui, sans-serif'; ctx.fillStyle = '#ffd60a';
+  if (state.coverBanner) {
+    ctx.fillStyle = '#fff3cf'; ctx.font = '800 36px system-ui, sans-serif';
+    ctx.textAlign = 'left'; ctx.fillText('Remember the light', 716, 44);
+  }
+  ctx.textAlign = 'left';
+  ctx.font = state.coverBanner ? '700 25px system-ui, sans-serif' : '700 19px system-ui, sans-serif';
+  ctx.fillStyle = '#ffd60a';
   const obj = state.escaped ? 'Escaped.' :
     state.stage === 1 ? 'Lock 1 — bend white light into the top socket' :
     state.stage === 2 ? 'Lock 2 — split the beam: red, green, blue to their sockets' :
     state.afterglow ? 'Lock 3 — remembered light holds: add the missing colour' :
     'Lock 3 — make the crystal white: imprint a path, then add the missing colour';
-  if (!state.coverBanner) ctx.fillText(obj, 26, 74);
+  ctx.fillText(obj, 26, 74);
   if (state.now < state.messageUntil && state.message) {
     ctx.fillStyle = 'rgba(10,15,24,0.85)';
     ctx.fillRect(220, H - 140, 800, 42);
@@ -333,11 +339,6 @@ export function drawHUD(ctx, state) {
     ctx.fillText(state.message, W / 2, H - 112);
   }
   drawInventory(ctx, state);
-  if (state.coverBanner) {
-    ctx.fillStyle = 'rgba(6,9,16,0.78)'; ctx.fillRect(150, 96, 980, 118);
-    ctx.fillStyle = '#fff3cf'; ctx.font = '800 88px system-ui, sans-serif';
-    ctx.textAlign = 'center'; ctx.fillText('Remember the light', W / 2, 182);
-  }
 }
 
 function drawInventory(ctx, state) {
@@ -541,25 +542,26 @@ export function drawTutorialCues(ctx, state, trace) {
   }
   // Lock 3: beam legend — dashed = remembered, solid = live. Sits in the
   // quiet floor band left of mirror D, clear of the beams.
-  if (state.stage >= 3 && state.afterglow && !state.frozen) {
-    const x = 64, y = 452, w = 252, h = 64;
+  if (state.stage >= 3 && state.afterglow && (!state.frozen || state.coverBanner)) {
+    const k = state.coverBanner ? 1.5 : 1;
+    const x = 56, y = state.coverBanner ? 440 : 452, w = 252 * k, h = 64 * k;
     ctx.fillStyle = 'rgba(10,15,24,0.82)';
     ctx.fillRect(x, y, w, h);
     ctx.strokeStyle = '#41557e'; ctx.lineWidth = 2;
     ctx.strokeRect(x, y, w, h);
-    ctx.strokeStyle = AFTERGLOW_CSS; ctx.lineWidth = 5; ctx.setLineDash([12, 8]);
-    ctx.beginPath(); ctx.moveTo(x + 16, y + 22); ctx.lineTo(x + 76, y + 22); ctx.stroke();
+    ctx.strokeStyle = AFTERGLOW_CSS; ctx.lineWidth = 5 * k; ctx.setLineDash([12 * k, 8 * k]);
+    ctx.beginPath(); ctx.moveTo(x + 16 * k, y + 22 * k); ctx.lineTo(x + 76 * k, y + 22 * k); ctx.stroke();
     ctx.setLineDash([]);
-    ctx.fillStyle = '#eaf2ff'; ctx.font = '700 15px system-ui, sans-serif'; ctx.textAlign = 'left';
-    ctx.fillText('remembered light', x + 88, y + 28);
+    ctx.fillStyle = '#eaf2ff'; ctx.font = `700 ${15 * k}px system-ui, sans-serif`; ctx.textAlign = 'left';
+    ctx.fillText('remembered light', x + 88 * k, y + 28 * k);
     // live swatch: three solid colour thirds (live beams are saturated)
     const thirds = ['#ff4438', '#3fe06a', '#3f8cff'];
     thirds.forEach((c, i) => {
-      ctx.strokeStyle = c; ctx.lineWidth = 5;
-      ctx.beginPath(); ctx.moveTo(x + 16 + i * 21, y + 48); ctx.lineTo(x + 36 + i * 21, y + 48); ctx.stroke();
+      ctx.strokeStyle = c; ctx.lineWidth = 5 * k;
+      ctx.beginPath(); ctx.moveTo(x + (16 + i * 21) * k, y + 48 * k); ctx.lineTo(x + (36 + i * 21) * k, y + 48 * k); ctx.stroke();
     });
     ctx.fillStyle = '#eaf2ff';
-    ctx.fillText('live light', x + 88, y + 54);
+    ctx.fillText('live light', x + 88 * k, y + 54 * k);
     ctx.textAlign = 'center';
   }
   ctx.restore();
