@@ -91,7 +91,7 @@ export function drawRoom(ctx, state, t) {
   ctx.lineTo(b.x + b.w, b.y + b.h - 46);
   ctx.stroke();
 
-  drawPainting(ctx);
+  drawPainting(ctx, state);
   drawShelf(ctx);
   drawDrawerCabinet(ctx, state);
   drawDoor(ctx, state, t);
@@ -102,7 +102,7 @@ export function drawRoom(ctx, state, t) {
 // The plain-sight clue: a stained-glass sun over a rainbow arc, with the
 // mixing rule written under it — red + green makes the yellow sun, and all
 // three colours together make white.
-function drawPainting(ctx) {
+function drawPainting(ctx, state) {
   const p = LAYOUT.painting;
   ctx.fillStyle = '#0c1226';
   ctx.fillRect(p.x, p.y, p.w, p.h);
@@ -132,7 +132,7 @@ function drawPainting(ctx) {
     ctx.lineTo(cx + Math.cos(a) * 33, cy + Math.sin(a) * 33);
     ctx.stroke();
   }
-  label(ctx, 'sun = red + green · all colours = white', cx, p.y + p.h - 12, '#d8c98a', 10);
+  if (!state.frozen) label(ctx, 'sun = red + green · all colours = white', cx, p.y + p.h - 12, '#d8c98a', 10);
 }
 
 // The bookcase shelf the first white beam has to bend around.
@@ -176,7 +176,7 @@ function drawDrawerCabinet(ctx, state) {
   }
   ctx.fillStyle = '#c9a24d';
   ctx.beginPath(); ctx.arc(d.x + d.w / 2, d.y + d.h - 16, 4, 0, 7); ctx.fill();
-  label(ctx, 'drawer', d.x + d.w / 2, d.y + d.h + 16);
+  if (!state.frozen) label(ctx, 'drawer', d.x + d.w / 2, d.y + d.h + 16);
 
   // Cabinet: opens at lock 2 with two ajar doors; the Imprint Lens glows
   // inside until taken.
@@ -202,7 +202,7 @@ function drawDrawerCabinet(ctx, state) {
     ctx.fillRect(c.x + 8, c.y + 8, c.w / 2 - 12, c.h - 16);
     ctx.fillRect(c.x + c.w / 2 + 4, c.y + 8, c.w / 2 - 12, c.h - 16);
   }
-  label(ctx, 'cabinet', c.x + c.w / 2, c.y + c.h + 16);
+  if (!state.frozen) label(ctx, 'cabinet', c.x + c.w / 2, c.y + c.h + 16);
 }
 
 // A small glass triangle, used in the drawer, on the rail and in the HUD.
@@ -255,7 +255,7 @@ function drawDoor(ctx, state, t) {
   // Dark backing so a parked beam crossing here cannot strike the word out.
   ctx.fillStyle = 'rgba(12,18,38,0.85)';
   ctx.fillRect(d.x + d.w / 2 - 22, d.y - 21, 44, 17);
-  label(ctx, 'EXIT', d.x + d.w / 2, d.y - 8, open > 0 ? '#ffd65a' : '#8fa3c8', 13);
+  label(ctx, 'EXIT', d.x + d.w / 2, d.y - 10, open > 0 ? '#ffd65a' : '#8fa3c8', 20);
 }
 
 function drawLamp(ctx, state, t) {
@@ -277,7 +277,7 @@ function drawLamp(ctx, state, t) {
   ctx.strokeRect(s.x - 26, s.y - 16, 34, 32);
   ctx.fillStyle = '#fff3cf';
   ctx.beginPath(); ctx.arc(s.x + 6, s.y, 6, 0, 7); ctx.fill();
-  label(ctx, 'lamp', s.x - 16, s.y + 48);
+  if (!state.frozen) label(ctx, 'lamp', s.x - 16, s.y + 48);
 }
 
 function drawRail(ctx, state) {

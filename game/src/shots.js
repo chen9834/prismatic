@@ -33,7 +33,7 @@ export function shotState(name, now) {
     s.prismY = SOLUTIONS.stage2.prismY;
     s.mirrorAngles = [...SOLUTIONS.stage2.angles];
     s.selected = 1;
-    s.message = 'Red, green, blue — each socket holds only its own colour.';
+    s.message = '';
     s.messageUntil = now + 60000;
   } else if (name === 'mix') {
     // The imprint beat: red+green were just imprinted (dashed afterglow holds
@@ -51,7 +51,7 @@ export function shotState(name, now) {
     s.imprints = 1;
     s.mirrorAngles = [0, 175.5, 10, 179];
     s.selected = 3;
-    s.message = 'Afterglow holds red + green. Blue is one nudge from the crystal.';
+    s.message = '';
     s.messageUntil = now + 60000;
   } else if (name === 'cover' || name === 'escape') {
     s.stage = 3;
@@ -74,15 +74,14 @@ export function shotState(name, now) {
       // HUD still on lock 3, clock 3:04 — one second before the escape
       // frame's frozen 3:05. v2: door a touch wider (0.55) so the win
       // reads even though the escape frame left the dossier set.
-      s.doorOpen = 0.55;
+      s.doorOpen = 0.72;
+      s.coverBanner = true;
       s.startAt = now - 184000;
     } else {
       s.escaped = true;
       s.escapeAt = now - 2000;
     }
-    s.message = name === 'cover'
-      ? 'Afterglow holds red + green. Live blue completes the white.'
-      : 'Afterglow and live light meet: white. The crystal door opens.';
+    s.message = name === 'cover' ? '' : 'Afterglow and live light meet: white. The crystal door opens.';
     s.messageUntil = now + 60000;
   }
   return s;
