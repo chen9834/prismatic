@@ -302,31 +302,22 @@ export function drawPrism(ctx, state) {
 }
 
 export function drawHUD(ctx, state) {
-  ctx.fillStyle = 'rgba(10,15,24,0.92)';
-  ctx.fillRect(0, 0, W, 84);
-  ctx.fillStyle = '#fff3cf';
-  ctx.font = '800 36px system-ui, sans-serif';
-  ctx.textAlign = 'left';
-  ctx.fillText('PRISMATIC', 26, 42);
+  ctx.fillStyle = 'rgba(10,15,24,0.92)'; ctx.fillRect(0, 0, W, 84);
+  ctx.fillStyle = '#fff3cf'; ctx.font = '800 36px system-ui, sans-serif';
+  ctx.textAlign = 'left'; ctx.fillText('PRISMATIC', 26, 42);
   for (let i = 0; i < 3; i++) {
     const x = 548 + i * 62, y = 34;
     const done = state.stage > i + 1 || state.escaped;
     const cur = state.stage === i + 1 && !state.escaped;
     ctx.fillStyle = done ? '#3fe06a' : cur ? '#ffd60a' : '#2a3854';
     ctx.beginPath(); ctx.arc(x, y, 19, 0, 7); ctx.fill();
-    ctx.fillStyle = '#0a0f18';
-    ctx.font = '800 20px system-ui, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillText(String(i + 1), x, y + 7);
+    ctx.fillStyle = '#0a0f18'; ctx.font = '800 20px system-ui, sans-serif';
+    ctx.textAlign = 'center'; ctx.fillText(String(i + 1), x, y + 7);
   }
   const secs = Math.max(0, Math.floor(((state.escaped ? state.escapeAt : state.now) - state.startAt) / 1000));
-  ctx.fillStyle = '#cfe0ff';
-  ctx.font = '700 26px system-ui, sans-serif';
-  ctx.textAlign = 'right';
+  ctx.fillStyle = '#cfe0ff'; ctx.font = '700 26px system-ui, sans-serif'; ctx.textAlign = 'right';
   ctx.fillText(`${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}`, W - 26, 44);
-  ctx.textAlign = 'left';
-  ctx.font = '700 19px system-ui, sans-serif';
-  ctx.fillStyle = '#ffd60a';
+  ctx.textAlign = 'left'; ctx.font = '700 19px system-ui, sans-serif'; ctx.fillStyle = '#ffd60a';
   const obj = state.escaped ? 'Escaped.' :
     state.stage === 1 ? 'Lock 1 — bend white light into the top socket' :
     state.stage === 2 ? 'Lock 2 — split the beam: red, green, blue to their sockets' :
@@ -350,13 +341,9 @@ export function drawHUD(ctx, state) {
 }
 
 function drawInventory(ctx, state) {
-  const y = H - 84;
-  ctx.fillStyle = 'rgba(10,15,24,0.92)';
-  ctx.fillRect(0, y, W, 84);
-  ctx.fillStyle = '#8fa3c8';
-  ctx.font = '700 16px system-ui, sans-serif';
-  ctx.textAlign = 'left';
-  ctx.fillText('INVENTORY', 26, y + 48);
+  const y = H - 84; ctx.fillStyle = 'rgba(10,15,24,0.92)'; ctx.fillRect(0, y, W, 84);
+  ctx.fillStyle = '#8fa3c8'; ctx.font = '700 16px system-ui, sans-serif';
+  ctx.textAlign = 'left'; ctx.fillText('INVENTORY', 26, y + 48);
   slot(ctx, 168, y + 10, state.hasPrism, state.prismHeld);
   if (state.hasPrism) {
     ctx.save();
