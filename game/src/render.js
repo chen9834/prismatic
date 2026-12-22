@@ -378,13 +378,10 @@ function drawInventory(ctx, state) {
     [1, 2, 4].forEach((bit, i) => {
       const px = 356 + i * 44, py = y + 42;
       if (state.afterglow.mask & bit) {
-        ctx.strokeStyle = AFTERGLOW_CSS; ctx.lineWidth = 4.5;
-        ctx.beginPath(); ctx.arc(px, py, 15, 0, 7); ctx.stroke();
-        ctx.fillStyle = COL_CSS[bit]; ctx.globalAlpha = 0.6;
-        ctx.beginPath(); ctx.arc(px, py, 10, 0, 7); ctx.fill(); ctx.globalAlpha = 1;
+        ctx.strokeStyle = AFTERGLOW_CSS; ctx.lineWidth = 4.5; ctx.beginPath(); ctx.arc(px, py, 15, 0, 7); ctx.stroke();
+        ctx.fillStyle = COL_CSS[bit]; ctx.globalAlpha = 0.6; ctx.beginPath(); ctx.arc(px, py, 10, 0, 7); ctx.fill(); ctx.globalAlpha = 1;
       } else {
-        ctx.strokeStyle = '#41557e'; ctx.lineWidth = 3;
-        ctx.beginPath(); ctx.arc(px, py, 15, 0, 7); ctx.stroke();
+        ctx.strokeStyle = '#41557e'; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(px, py, 15, 0, 7); ctx.stroke();
       }
     });
   }
